@@ -1,27 +1,69 @@
-name: Build and publish plugin ZIP
+name: Automatic plugin release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - "UA-Email-Newsletter.php"
+      - "README.md"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: write
+
+concurrency:
+  group: ua-email-newsletter-release
+  cancel-in-progress: true
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '7.4'
+          coverage: none
+      - name: Read plugin version
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(php -r '$s=file_get_contents("UA-Email-Newsletter.php"); preg_match("/Version:\\s*([0-9.]+)/", $s, $m); echo $m[1] ?? "";')
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Check PHP syntax
+        run: php -l UA-Email-Newsletter.php
       - name: Build installable ZIP
         run: |
-          mkdir -p dist/ua-email-newsletter
-          cp UA-Email-Newsletter.php README.md dist/ua-email-newsletter/
-          if [ -d languages ]; then cp -R languages dist/ua-email-newsletter/; fi
-          cd dist
-          zip -r ua-email-newsletter.zip ua-email-newsletter
+          set -e
+          mkdir -p build/ua-email-newsletter
+          cp UA-Email-Newsletter.php README.md build/ua-email-newsletter/
+          if [ -d languages ]; then cp -R languages build/ua-email-newsletter/; fi
+          cd build
+          zip -qr ../ua-email-newsletter.zip ua-email-newsletter
+          unzip -t ../ua-email-newsletter.zip
+      - name: Create or update version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "${{ steps.meta.outputs.tag }}" "$GITHUB_SHA"
+          git push origin "refs/tags/${{ steps.meta.outputs.tag }}" --force
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
-          files: dist/ua-email-newsletter.zip
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: main
+          name: UA Email Newsletter ${{ steps.meta.outputs.version }}
+          body: |
+            UA Email Newsletter ${{ steps.meta.outputs.version }}
+
+            Built from source commit ${{ github.sha }}.
+            PHP 7.4 syntax and ZIP integrity checks completed.
+          files: ua-email-newsletter.zip
+          make_latest: true
+          overwrite_files: true
