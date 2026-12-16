@@ -246,8 +246,7 @@ class ENS_Newsletter {
 
                 <div id="ens-result-wrap" style="display:none;padding:12px;background:#f0f6fc;border:1px solid #2271b1;border-radius:4px;margin:10px 0;max-width:600px;">
                     <p style="margin:0 0 8px;">✅ Знайдено емейлів: <strong id="ens-result-count">0</strong></p>
-                    <button type="button" id="ens-add-btn" class="button button-primary">➕ Додати в розсилку</button>
-                    <span id="ens-added-msg" style="display:none;margin-left:10px;color:#46b450;font-weight:600;">✓ Додано!</span>
+                    <span style="color:#2271b1;font-weight:600;">Очищений список уже вставлено в поле отримувачів.</span>
                 </div>
 
                 <hr>
@@ -334,13 +333,10 @@ class ENS_Newsletter {
             var progText   = document.getElementById('ens-progress-text');
             var resWrap    = document.getElementById('ens-result-wrap');
             var resCount   = document.getElementById('ens-result-count');
-            var addBtn     = document.getElementById('ens-add-btn');
-            var addedMsg   = document.getElementById('ens-added-msg');
             var extracted  = [];
 
             extractBtn.addEventListener('click', function(){
                 resWrap.style.display = 'none';
-                addedMsg.style.display = 'none';
                 progWrap.style.display = 'block';
                 progBar.style.width = '0%'; progBar.textContent = '0%';
                 progText.textContent = 'Читання…';
@@ -375,11 +371,13 @@ class ENS_Newsletter {
                         var r; try { r = JSON.parse(xhr.responseText); } catch(e){ done('⚠️ Помилка відповіді'); return; }
                         if (!r.success) { done('⚠️ ' + ((r.data&&r.data.message)||'Помилка')); return; }
                         extracted = r.data.emails || [];
-                        done('Готово! Знайдено: ' + r.data.count);
-                        if (r.data.count > 0) {
-                            resCount.textContent = r.data.count;
-                            resWrap.style.display = 'block';
+                        if (extracted.length) {
+                            emailTa.value = extracted.join("\n");
+                            if (fileInp) fileInp.value = '';
                         }
+                        done(extracted.length ? 'Готово! Зайве видалено. Чистих адрес: ' + r.data.count : 'Email-адрес не знайдено. Перевірте текст або файл.');
+                        resCount.textContent = r.data.count;
+                        resWrap.style.display = 'block';
                     };
                     xhr.onerror = function(){ done('⚠️ Мережева помилка'); };
                     xhr.send('action=ens_extract&nonce='+encodeURIComponent(nonce)+'&emails='+encodeURIComponent(txt));
@@ -393,15 +391,6 @@ class ENS_Newsletter {
                 } else {
                     send(text);
                 }
-            });
-
-            addBtn.addEventListener('click', function(){
-                if (!extracted.length) return;
-                var cur = emailTa.value.trim();
-                emailTa.value = (cur ? cur + "\n" : "") + extracted.join("\n");
-                addedMsg.style.display = 'inline';
-                emailTa.focus();
-                emailTa.scrollIntoView({behavior:'smooth', block:'center'});
             });
 
             /* ---------- ШАБЛОНИ ---------- */
