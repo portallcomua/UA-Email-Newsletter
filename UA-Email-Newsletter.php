@@ -49,9 +49,30 @@ class ENS_Newsletter {
         return array_values( array_filter( $emails, 'is_email' ) );
     }
 
+    private function can_manage() {
+        return current_user_can('manage_options') || current_user_can('uapm_manage_projects');
+    }
+
     private function get_templates() {
-        $t = get_option( self::OPT_TPL, [] );
-        return is_array( $t ) ? $t : [];
+        $templates = get_option(self::OPT_TPL, array());
+        if (!is_array($templates)) $templates = array();
+
+        // Reuse Project Manager's email templates without taking ownership of them.
+        if (class_exists('UAPM_Email_Templates') && is_callable(array('UAPM_Email_Templates', 'get_all'))) {
+            foreach ((array) UAPM_Email_Templates::get_all() as $key => $template) {
+                if (!is_array($template)) continue;
+                $source_name = sanitize_text_field($template['name'] ?? ucwords(str_replace('_', ' ', (string) $key)));
+                $name = 'UAPM — ' . $source_name;
+                $templates[] = array(
+                    'name' => $name,
+                    'subject' => (string) ($template['subject'] ?? ''),
+                    'body' => (string) ($template['body'] ?? ''),
+                    'updated' => 'UA Project Manager',
+                    'source' => 'uapm',
+                );
+            }
+        }
+        return $templates;
     }
 
     private function save_templates( $list ) {
@@ -62,7 +83,7 @@ class ENS_Newsletter {
 
     public function ajax_extract() {
         check_ajax_referer( self::NONCE, 'nonce' );
-        if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+        if ( ! $this->can_manage() ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
 
         $raw = isset( $_POST['emails'] ) ? wp_unslash( $_POST['emails'] ) : '';
         $emails = $this->extract_emails( $raw );
@@ -159,12 +180,18 @@ class ENS_Newsletter {
         if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
 
         $name = isset( $_POST['name'] ) ? sanitize_text_field( wp_unslash( $_POST['name'] ) ) : '';
-        $list = $this->get_templates();
-        $list = array_values( array_filter( $list, function( $t ) use ( $name ) {
-            return $t['name'] !== $name;
-        } ) );
-        $this->save_templates( $list );
-        wp_send_json_success( [ 'templates' => $list ] );
+        $list = get_option(self::OPT_TPL, array());
+        if (!is_array($list)) $list = array();
+        foreach ($this->get_templates() as $template) {
+            if (($template['name'] ?? '') === $name && ($template['source'] ?? '') === 'uapm') {
+                wp_send_json_error(array('message' => 'Шаблон належить UA Project Manager. Видаліть або змініть його в розділі шаблонів Project Manager.'));
+            }
+        }
+        $list = array_values(array_filter($list, function($template) use ($name) {
+            return ($template['name'] ?? '') !== $name;
+        }));
+        $this->save_templates($list);
+        wp_send_json_success(array('templates' => $this->get_templates()));
     }
 
     public function ajax_get_template() {
@@ -183,7 +210,7 @@ class ENS_Newsletter {
     /* ===================== СТОРІНКА ===================== */
 
     public function render_page() {
-        if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Немає доступу' );
+        if ( ! $this->can_manage() ) wp_die( 'Немає доступу' );
 
         $templates = $this->get_templates();
         ?>
