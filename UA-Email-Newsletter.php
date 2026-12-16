@@ -209,7 +209,7 @@ class UAServer_UA_Email_Newsletter_143 {
 
                     <p>
                         <label><strong>Вибрати шаблон:</strong></label>
-                        <select id="ens-tpl-select" style="min-width:300px;">
+                        <select required id="ens-tpl-select" style="min-width:300px;">
                             <option value="">— оберіть шаблон —</option>
                             <?php foreach ( $templates as $t ) : ?>
                                 <option value="<?php echo esc_attr( $t['name'] ); ?>">
@@ -262,7 +262,7 @@ class UAServer_UA_Email_Newsletter_143 {
 
                 <!-- ============ ЛИСТ ============ -->
                 <h2>2. Тема листа</h2>
-                <p><input type="text" id="ens-subject" style="width:100%;" /></p>
+                <p><input type="text" id="ens-subject" readonly aria-readonly="true" style="width:100%;" /></p>
 
                 <h2>3. Текст повідомлення</h2>
                 <?php
@@ -414,6 +414,9 @@ class UAServer_UA_Email_Newsletter_143 {
             var tplSelect = document.getElementById('ens-tpl-select');
             var tplName   = document.getElementById('ens-tpl-name');
             var tplMsg    = document.getElementById('ens-tpl-msg');
+            // The campaign content is sourced from a saved template, not edited in the campaign form.
+            if (window.tinymce) { var ed = tinymce.get('ens_body'); if (ed && ed.mode) ed.mode.set('readonly'); }
+            var bodyField = document.getElementById('ens_body'); if (bodyField) bodyField.readOnly = true;
 
             function refreshTplSelect(list){
                 var html = '<option value="">— оберіть шаблон —</option>';
@@ -446,6 +449,7 @@ class UAServer_UA_Email_Newsletter_143 {
             document.getElementById('ens-tpl-save').addEventListener('click', function(){
                 var name = tplName.value.trim();
                 if (!name) { alert('Вкажіть назву шаблону'); return; }
+                if (!getBody().trim() || !subjectInp.value.trim()) { alert('Спочатку завантажте готовий шаблон'); return; }
                 var xhr = new XMLHttpRequest();
                 xhr.open('POST', ajaxurl, true);
                 xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
@@ -499,9 +503,11 @@ class UAServer_UA_Email_Newsletter_143 {
                 var subject = subjectInp.value.trim();
                 var body    = getBody();
 
+                if (!tplSelect.value) { alert('Спочатку виберіть готовий шаблон листа'); return; }
+
                 if (!list.length)  { alert('Немає отримувачів'); return; }
                 if (!subject)      { alert('Вкажіть тему'); return; }
-                if (!body.trim())  { alert('Введіть текст листа'); return; }
+                if (!body.trim())  { alert('У вибраному шаблоні немає тексту листа'); return; }
 
                 if (!confirm('Надіслати лист ' + list.length + ' отримувачам?')) return;
 
