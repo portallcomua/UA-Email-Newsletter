@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.5.1
+ * Version: 1.5.2
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.5.1';
+    const VERSION = '1.5.2';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -588,75 +588,224 @@ class UAServer_UA_Email_Newsletter_143 {
 }
 
 
-// GitHub Releases updater. The plugin remains independently installable and updateable.
+// GitHub Releases updater. Mirrors the proven UA Project Manager updater flow.
 final class UAServer_UA_Email_Newsletter_Updater_143 {
     const REPO = 'portallcomua/UA-Email-Newsletter';
-    const VERSION = '1.5.0';
+    const CACHE_KEY = 'ua_email_newsletter_release_152';
+    const CACHE_TTL = 900;
+
+    private static $cache = null;
 
     public static function init() {
+        // Native Update URI support (WordPress 5.8+).
+        add_filter('update_plugins_github.com', array(__CLASS__, 'github_update'), 10, 4);
+
+        // Compatibility with older WordPress update flows and already-cached transients.
         add_filter('pre_set_site_transient_update_plugins', array(__CLASS__, 'inject_update'));
+        add_filter('site_transient_update_plugins', array(__CLASS__, 'inject_update'), 20);
+
         add_filter('plugins_api', array(__CLASS__, 'plugin_info'), 20, 3);
+        add_filter('upgrader_source_selection', array(__CLASS__, 'fix_dir'), 10, 4);
+        add_action('upgrader_process_complete', array(__CLASS__, 'clear_cache'), 10, 2);
+        add_action('load-plugins.php', array(__CLASS__, 'refresh_plugins_screen_update'), 1);
     }
 
-    private static function release() {
-        $cached = get_transient('ua_email_newsletter_latest_release');
-        if (is_array($cached)) return $cached;
-        $response = wp_remote_get('https://api.github.com/repos/' . self::REPO . '/releases/latest', array(
-            'timeout' => 12,
-            'headers' => array('Accept' => 'application/vnd.github+json', 'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater')
-        ));
-        if (is_wp_error($response) || 200 !== wp_remote_retrieve_response_code($response)) return array();
+    public static function refresh_plugins_screen_update() {
+        if (!current_user_can('update_plugins')) return;
+        if (!function_exists('wp_update_plugins')) {
+            require_once ABSPATH . 'wp-admin/includes/update.php';
+        }
+
+        $transient = get_site_transient('update_plugins');
+        $last_checked = is_object($transient) && !empty($transient->last_checked)
+            ? (int) $transient->last_checked : 0;
+        if ($last_checked && (time() - $last_checked) < 300) return;
+
+        if (!is_object($transient)) $transient = new stdClass();
+        $transient->last_checked = 0;
+        set_site_transient('update_plugins', $transient);
+
+        self::$cache = null;
+        delete_transient(self::CACHE_KEY);
+        delete_transient('ua_email_newsletter_latest_release');
+        wp_update_plugins();
+    }
+
+    private static function local_plugin_file() {
+        return plugin_basename(__FILE__);
+    }
+
+    private static function local_version($plugin_file = '') {
+        $plugin_file = $plugin_file ?: self::local_plugin_file();
+        if (!function_exists('get_plugins')) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+        $plugins = get_plugins();
+        if (!empty($plugins[$plugin_file]['Version'])) {
+            return (string) $plugins[$plugin_file]['Version'];
+        }
+        return '1.5.2';
+    }
+
+    private static function release($force = false) {
+        if (!$force && is_array(self::$cache)) return self::$cache;
+
+        if (!$force) {
+            $cached = get_transient(self::CACHE_KEY);
+            if (is_array($cached) && !empty($cached['tag_name'])) {
+                self::$cache = $cached;
+                return $cached;
+            }
+        }
+
+        $url = 'https://api.github.com/repos/' . self::REPO . '/releases/latest';
+        $args = array(
+            'timeout' => 20,
+            'redirection' => 3,
+            'headers' => array(
+                'Accept' => 'application/vnd.github+json',
+                'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.2',
+                'X-GitHub-Api-Version' => '2022-11-28',
+            ),
+        );
+        $response = wp_remote_get($url, $args);
+        if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
+            return array();
+        }
+
         $data = json_decode(wp_remote_retrieve_body($response), true);
-        if (!is_array($data) || empty($data['tag_name'])) return array();
-        set_transient('ua_email_newsletter_latest_release', $data, 6 * HOUR_IN_SECONDS);
+        if (!is_array($data) || empty($data['tag_name']) || !empty($data['draft']) || !empty($data['prerelease'])) {
+            return array();
+        }
+
+        self::$cache = $data;
+        set_transient(self::CACHE_KEY, $data, self::CACHE_TTL);
         return $data;
+    }
+
+    private static function release_version($release) {
+        $version = isset($release['tag_name']) ? ltrim(sanitize_text_field($release['tag_name']), 'vV') : '';
+        return preg_match('/^\\d+(?:\\.\\d+){1,3}(?:[-+][a-zA-Z0-9.-]+)?$/', $version) ? $version : '';
     }
 
     private static function zip_url($release) {
         if (!empty($release['assets']) && is_array($release['assets'])) {
-            foreach ($release['assets'] as $asset) {
-                if (!empty($asset['name']) && 'ua-email-newsletter.zip' === strtolower($asset['name']) && !empty($asset['browser_download_url'])) {
-                    return esc_url_raw($asset['browser_download_url']);
+            foreach (array('ua-email-newsletter.zip') as $wanted) {
+                foreach ($release['assets'] as $asset) {
+                    if (!empty($asset['name']) && strtolower($asset['name']) === $wanted && !empty($asset['browser_download_url'])) {
+                        return esc_url_raw($asset['browser_download_url']);
+                    }
                 }
             }
         }
         return !empty($release['zipball_url']) ? esc_url_raw($release['zipball_url']) : '';
     }
 
-    public static function inject_update($transient) {
-        if (!is_object($transient) || empty($transient->checked)) return $transient;
-        $plugin = plugin_basename(__FILE__);
-        $release = self::release();
-        $version = isset($release['tag_name']) ? ltrim((string) $release['tag_name'], 'vV') : '';
+    private static function build_update($plugin_file, $release) {
+        $version = self::release_version($release);
         $package = self::zip_url($release);
-        if ($version && $package && version_compare($version, self::VERSION, '>')) {
-            $transient->response[$plugin] = (object) array(
-                'slug' => 'ua-email-newsletter',
-                'plugin' => $plugin,
-                'new_version' => $version,
-                'url' => 'https://github.com/' . self::REPO,
-                'package' => $package,
-                'tested' => '6.9',
-                'requires' => '6.0',
-                'requires_php' => '7.4'
-            );
+        if (!$version || !$package) return false;
+
+        return (object) array(
+            'id' => 'https://github.com/' . self::REPO,
+            'slug' => 'ua-email-newsletter',
+            'plugin' => $plugin_file,
+            'version' => $version,
+            'new_version' => $version,
+            'url' => !empty($release['html_url']) ? esc_url_raw($release['html_url']) : 'https://github.com/' . self::REPO . '/releases/latest',
+            'package' => $package,
+            'tested' => '6.9',
+            'requires' => '6.0',
+            'requires_php' => '7.4',
+            'icons' => array(),
+            'banners' => array(),
+        );
+    }
+
+    public static function github_update($update, $plugin_data, $plugin_file, $locales = array()) {
+        $uri = '';
+        if (isset($plugin_data['UpdateURI'])) $uri = (string) $plugin_data['UpdateURI'];
+        elseif (isset($plugin_data['Update URI'])) $uri = (string) $plugin_data['Update URI'];
+
+        $host = strtolower((string) wp_parse_url($uri, PHP_URL_HOST));
+        $path = trim((string) wp_parse_url($uri, PHP_URL_PATH), '/');
+        if ($host !== 'github.com' || strcasecmp($path, self::REPO) !== 0) return $update;
+
+        $release = self::release();
+        $remote = self::release_version($release);
+        $local = !empty($plugin_data['Version']) ? (string) $plugin_data['Version'] : '0.0.0';
+        if (!$remote || !version_compare($remote, $local, '>')) return $update;
+
+        return self::build_update($plugin_file, $release) ?: $update;
+    }
+
+    public static function inject_update($transient) {
+        if (!is_object($transient) || empty($transient->checked) || !is_array($transient->checked)) return $transient;
+
+        $plugin = self::local_plugin_file();
+        if (!isset($transient->checked[$plugin])) return $transient;
+
+        $release = self::release();
+        $remote = self::release_version($release);
+        $local = (string) $transient->checked[$plugin];
+        if (!$remote || !version_compare($remote, $local, '>')) return $transient;
+
+        $update = self::build_update($plugin, $release);
+        if ($update) {
+            if (!isset($transient->response) || !is_array($transient->response)) $transient->response = array();
+            $transient->response[$plugin] = $update;
         }
         return $transient;
     }
 
     public static function plugin_info($result, $action, $args) {
-        if ('plugin_information' !== $action || empty($args->slug) || 'ua-email-newsletter' !== $args->slug) return $result;
+        if ('plugin_information' !== $action || empty($args->slug) || 'ua-email-newsletter' !== sanitize_key($args->slug)) return $result;
+
         $release = self::release();
-        if (!$release) return $result;
+        $version = self::release_version($release);
+        $package = self::zip_url($release);
+        if (!$version || !$package) return $result;
+
         return (object) array(
             'name' => 'UA Email Newsletter',
             'slug' => 'ua-email-newsletter',
-            'version' => ltrim((string) ($release['tag_name'] ?? self::VERSION), 'vV'),
+            'version' => $version,
             'author' => '<a href="https://uaserver.pp.ua/">UAServer</a>',
-            'homepage' => 'https://github.com/' . self::REPO,
-            'download_link' => self::zip_url($release),
-            'sections' => array('description' => 'Email campaigns, templates, recipient cleanup and batch sending for WordPress.', 'changelog' => wp_kses_post($release['body'] ?? ''))
+            'homepage' => !empty($release['html_url']) ? esc_url_raw($release['html_url']) : 'https://github.com/' . self::REPO,
+            'download_link' => $package,
+            'requires' => '6.0',
+            'requires_php' => '7.4',
+            'sections' => array(
+                'description' => 'Email campaigns, templates, recipient cleanup/import and batch sending for WordPress.',
+                'changelog' => !empty($release['body']) ? wp_kses_post($release['body']) : '',
+            ),
         );
+    }
+
+    public static function fix_dir($source, $remote_source, $upgrader, $hook_extra) {
+        $plugin_file = !empty($hook_extra['plugin']) ? (string) $hook_extra['plugin'] : '';
+        if ($plugin_file !== self::local_plugin_file() && !file_exists(trailingslashit($source) . 'UA-Email-Newsletter.php')) {
+            return $source;
+        }
+
+        $plugin_dir = dirname($plugin_file);
+        if ($plugin_dir === '.' || $plugin_dir === '') $plugin_dir = 'ua-email-newsletter';
+        $target = trailingslashit($remote_source) . trailingslashit(sanitize_file_name($plugin_dir));
+        if (untrailingslashit($source) === untrailingslashit($target)) return $source;
+
+        global $wp_filesystem;
+        if ($wp_filesystem && $wp_filesystem->move($source, $target, true)) return $target;
+        return $source;
+    }
+
+    public static function clear_cache($upgrader, $options) {
+        if (!empty($options['action']) && $options['action'] === 'update' &&
+            (!isset($options['type']) || $options['type'] === 'plugin')) {
+            self::$cache = null;
+            delete_transient(self::CACHE_KEY);
+            delete_transient('ua_email_newsletter_latest_release');
+            delete_site_transient('update_plugins');
+        }
     }
 }
 add_action('plugins_loaded', array('UAServer_UA_Email_Newsletter_Updater_143', 'init'), 30);
