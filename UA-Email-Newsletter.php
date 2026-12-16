@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.4.2
+ * Version: 1.4.3
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -16,10 +16,10 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-class ENS_Newsletter {
+class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.4.2';
+    const VERSION = '1.4.3';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -575,9 +575,9 @@ class ENS_Newsletter {
 
 
 // GitHub Releases updater. The plugin remains independently installable and updateable.
-final class UA_Email_Newsletter_Updater {
+final class UAServer_UA_Email_Newsletter_Updater_143 {
     const REPO = 'portallcomua/UA-Email-Newsletter';
-    const VERSION = '1.4.0';
+    const VERSION = '1.4.3';
 
     public static function init() {
         add_filter('pre_set_site_transient_update_plugins', array(__CLASS__, 'inject_update'));
@@ -645,6 +645,6 @@ final class UA_Email_Newsletter_Updater {
         );
     }
 }
-add_action('plugins_loaded', array('UA_Email_Newsletter_Updater', 'init'), 30);
+add_action('plugins_loaded', array('UAServer_UA_Email_Newsletter_Updater_143', 'init'), 30);
 
-new ENS_Newsletter();
+new UAServer_UA_Email_Newsletter_143();
