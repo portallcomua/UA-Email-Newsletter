@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.4.3
+ * Version: 1.5.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.4.3';
+    const VERSION = '1.5.0';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -85,7 +85,7 @@ class UAServer_UA_Email_Newsletter_143 {
         $subject = isset( $_POST['subject'] ) ? sanitize_text_field( wp_unslash( $_POST['subject'] ) ) : '';
         $body    = isset( $_POST['body'] )    ? wp_kses_post( wp_unslash( $_POST['body'] ) ) : '';
         $offset  = isset( $_POST['offset'] )  ? (int) $_POST['offset'] : 0;
-        $chunk   = isset( $_POST['chunk'] )   ? (int) $_POST['chunk']  : 5;
+        $chunk   = isset( $_POST['chunk'] )   ? min( 25, max( 1, (int) $_POST['chunk'] ) ) : 5;
 
         $emails = array_values(array_unique(array_filter(array_map('strtolower', array_map('sanitize_email', $emails)), 'is_email')));
         if ( empty( $emails ) )    wp_send_json_error( [ 'message' => 'Порожній або некоректний список email' ] );
@@ -238,8 +238,8 @@ class UAServer_UA_Email_Newsletter_143 {
                 </p>
 
                 <p>
-                    <label><strong>Файл (txt / csv) — витягнуться лише емейли:</strong></label><br>
-                    <input type="file" id="ens-file" accept=".txt,.csv,.log,.md" />
+                    <label><strong>Файли (TXT / CSV / LOG / MD / HTML / XML / JSON) — можна вибрати декілька:</strong></label><br>
+                    <input type="file" id="ens-file" accept=".txt,.csv,.log,.md,.html,.htm,.xml,.json" multiple />
                 </p>
 
                 <p>
@@ -303,7 +303,7 @@ class UAServer_UA_Email_Newsletter_143 {
                     <h2>📊 Звіт про розсилку</h2>
                     <p>
                         <strong>Всього:</strong> <span id="ens-r-total">0</span> |
-                        <strong style="color:#46b450;">Доставлено:</strong> <span id="ens-r-ok">0</span> |
+                        <strong style="color:#46b450;">Прийнято поштовим сервером:</strong> <span id="ens-r-ok">0</span> |
                         <strong style="color:#dc3232;">Помилок:</strong> <span id="ens-r-fail">0</span>
                     </p>
                     <table class="widefat striped" id="ens-report-table">
@@ -352,7 +352,7 @@ class UAServer_UA_Email_Newsletter_143 {
                 extractBtn.disabled = true;
 
                 var text = emailTa.value;
-                var file = fileInp.files && fileInp.files[0];
+                var files = fileInp.files ? Array.prototype.slice.call(fileInp.files) : [];
 
                 var steps = [15,40,70,90];
                 var si = 0, labels = ['Читання поля…','Аналіз тексту…','Пошук адрес…','Фільтрація…'];
@@ -392,11 +392,19 @@ class UAServer_UA_Email_Newsletter_143 {
                     xhr.send('action=ens_extract&nonce='+encodeURIComponent(nonce)+'&emails='+encodeURIComponent(txt));
                 }
 
-                if (file) {
-                    var reader = new FileReader();
-                    reader.onload = function(e){ send(text + "\n" + e.target.result); };
-                    reader.onerror = function(){ done('⚠️ Не вдалось прочитати файл'); };
-                    reader.readAsText(file);
+                if (files.length) {
+                    Promise.all(files.map(function(file) {
+                        return new Promise(function(resolve, reject) {
+                            var reader = new FileReader();
+                            reader.onload = function(e) { resolve(String(e.target.result || '')); };
+                            reader.onerror = function() { reject(new Error('Не вдалося прочитати файл: ' + file.name)); };
+                            reader.readAsText(file);
+                        });
+                    })).then(function(contents) {
+                        send(text + "\n" + contents.join("\n"));
+                    }).catch(function(error) {
+                        done('⚠️ ' + error.message);
+                    });
                 } else {
                     send(text);
                 }
