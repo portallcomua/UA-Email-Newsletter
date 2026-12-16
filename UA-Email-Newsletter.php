@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.4.1
+ * Version: 1.4.2
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class ENS_Newsletter {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.4.1';
+    const VERSION = '1.4.2';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -33,12 +33,8 @@ class ENS_Newsletter {
     }
 
     public function menu() {
-        if (class_exists('UAPM_Plugin') || class_exists('UAPM_Admin')) {
-            $capability = current_user_can('uapm_manage_projects') ? 'uapm_manage_projects' : 'manage_options';
-            add_submenu_page('uapm', 'Email Newsletter', 'Email розсилка', $capability, 'ens-newsletter', [ $this, 'render_page' ]);
-        } else {
-            add_menu_page('Email Newsletter', 'Email розсилка', 'manage_options', 'ens-newsletter', [ $this, 'render_page' ], 'dashicons-email-alt', 26);
-        }
+        // Standalone plugin: never attaches itself to UA Project Manager.
+        add_menu_page('UA Email Newsletter', 'UA Email Newsletter', 'manage_options', 'ens-newsletter', [ $this, 'render_page' ], 'dashicons-email-alt', 26);
     }
 
     /* ===================== ДОПОМІЖНЕ ===================== */
@@ -51,29 +47,12 @@ class ENS_Newsletter {
     }
 
     private function can_manage() {
-        return current_user_can('manage_options') || current_user_can('uapm_manage_projects');
+        return current_user_can('manage_options');
     }
 
     private function get_templates() {
         $templates = get_option(self::OPT_TPL, array());
-        if (!is_array($templates)) $templates = array();
-
-        // Reuse Project Manager's email templates without taking ownership of them.
-        if (class_exists('UAPM_Email_Templates') && is_callable(array('UAPM_Email_Templates', 'get_all'))) {
-            foreach ((array) UAPM_Email_Templates::get_all() as $key => $template) {
-                if (!is_array($template)) continue;
-                $source_name = sanitize_text_field($template['name'] ?? ucwords(str_replace('_', ' ', (string) $key)));
-                $name = 'UAPM — ' . $source_name;
-                $templates[] = array(
-                    'name' => $name,
-                    'subject' => (string) ($template['subject'] ?? ''),
-                    'body' => (string) ($template['body'] ?? ''),
-                    'updated' => 'UA Project Manager',
-                    'source' => 'uapm',
-                );
-            }
-        }
-        return $templates;
+        return is_array($templates) ? $templates : array();
     }
 
     private function save_templates( $list ) {
