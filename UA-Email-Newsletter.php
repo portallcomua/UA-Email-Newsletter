@@ -1,0 +1,574 @@
+<?php
+/**
+ * Plugin Name: Email Newsletter Sender
+ * Description: Розсилка емейлів: AJAX-витяг, AJAX-відправка з прогрес-баром, шаблони листів, вкладення, звіт.
+ * Version: 1.3.0
+ * Author: You
+ * License: GPL2
+ */
+
+if ( ! defined( 'ABSPATH' ) ) exit;
+
+class ENS_Newsletter {
+
+    const NONCE   = 'ens_newsletter_nonce';
+    const VERSION = '1.3.0';
+    const OPT_TPL = 'ens_templates';
+
+    public function __construct() {
+        add_action( 'admin_menu', [ $this, 'menu' ] );
+        add_action( 'wp_ajax_ens_extract', [ $this, 'ajax_extract' ] );
+        add_action( 'wp_ajax_ens_send_batch', [ $this, 'ajax_send_batch' ] );
+        add_action( 'wp_ajax_ens_save_template', [ $this, 'ajax_save_template' ] );
+        add_action( 'wp_ajax_ens_delete_template', [ $this, 'ajax_delete_template' ] );
+        add_action( 'wp_ajax_ens_get_template', [ $this, 'ajax_get_template' ] );
+    }
+
+    public function menu() {
+        add_menu_page(
+            'Розсилка Email',
+            'Розсилка Email',
+            'manage_options',
+            'ens-newsletter',
+            [ $this, 'render_page' ],
+            'dashicons-email-alt',
+            26
+        );
+    }
+
+    /* ===================== ДОПОМІЖНЕ ===================== */
+
+    private function extract_emails( $text ) {
+        preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $text, $m );
+        $emails = array_map( 'strtolower', $m[0] );
+        $emails = array_unique( array_filter( array_map( 'trim', $emails ) ) );
+        return array_values( array_filter( $emails, 'is_email' ) );
+    }
+
+    private function get_templates() {
+        $t = get_option( self::OPT_TPL, [] );
+        return is_array( $t ) ? $t : [];
+    }
+
+    private function save_templates( $list ) {
+        update_option( self::OPT_TPL, $list, false );
+    }
+
+    /* ===================== AJAX: ВИТЯГ ===================== */
+
+    public function ajax_extract() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+
+        $raw = isset( $_POST['emails'] ) ? wp_unslash( $_POST['emails'] ) : '';
+        $emails = $this->extract_emails( $raw );
+
+        wp_send_json_success( [
+            'count'  => count( $emails ),
+            'emails' => $emails,
+            'list'   => implode( "\n", $emails ),
+        ] );
+    }
+
+    /* ===================== AJAX: ВІДПРАВКА БАТЧАМИ ===================== */
+
+    public function ajax_send_batch() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+
+        $emails  = isset( $_POST['emails'] )  ? (array) json_decode( wp_unslash( $_POST['emails'] ), true ) : [];
+        $subject = isset( $_POST['subject'] ) ? sanitize_text_field( wp_unslash( $_POST['subject'] ) ) : '';
+        $body    = isset( $_POST['body'] )    ? wp_kses_post( wp_unslash( $_POST['body'] ) ) : '';
+        $offset  = isset( $_POST['offset'] )  ? (int) $_POST['offset'] : 0;
+        $chunk   = isset( $_POST['chunk'] )   ? (int) $_POST['chunk']  : 5;
+
+        if ( empty( $emails ) )    wp_send_json_error( [ 'message' => 'Порожній список' ] );
+        if ( empty( $subject ) )   wp_send_json_error( [ 'message' => 'Немає теми' ] );
+        if ( empty( $body ) )      wp_send_json_error( [ 'message' => 'Немає тексту' ] );
+
+        $total = count( $emails );
+        $slice = array_slice( $emails, $offset, $chunk );
+
+        $items = [];
+        $headers = [ 'Content-Type: text/html; charset=UTF-8' ];
+
+        foreach ( $slice as $email ) {
+            $ok = wp_mail( $email, $subject, $body, $headers );
+            $items[] = [
+                'email'   => $email,
+                'ok'      => (bool) $ok,
+                'message' => $ok ? 'OK' : 'wp_mail() повернув false',
+            ];
+        }
+
+        $next = $offset + count( $slice );
+
+        wp_send_json_success( [
+            'items'   => $items,
+            'offset'  => $next,
+            'total'   => $total,
+            'done'    => $next >= $total,
+        ] );
+    }
+
+    /* ===================== AJAX: ШАБЛОНИ ===================== */
+
+    public function ajax_save_template() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+
+        $name    = isset( $_POST['name'] )    ? sanitize_text_field( wp_unslash( $_POST['name'] ) ) : '';
+        $subject = isset( $_POST['subject'] ) ? sanitize_text_field( wp_unslash( $_POST['subject'] ) ) : '';
+        $body    = isset( $_POST['body'] )    ? wp_kses_post( wp_unslash( $_POST['body'] ) ) : '';
+
+        if ( $name === '' ) wp_send_json_error( [ 'message' => 'Вкажіть назву шаблону' ] );
+
+        $list = $this->get_templates();
+        // Якщо такий самий імені є — оновлюємо
+        $found = false;
+        foreach ( $list as &$t ) {
+            if ( $t['name'] === $name ) {
+                $t['subject'] = $subject;
+                $t['body']    = $body;
+                $t['updated'] = current_time( 'mysql' );
+                $found = true;
+                break;
+            }
+        }
+        unset( $t );
+
+        if ( ! $found ) {
+            $list[] = [
+                'name'    => $name,
+                'subject' => $subject,
+                'body'    => $body,
+                'updated' => current_time( 'mysql' ),
+            ];
+        }
+
+        $this->save_templates( $list );
+        wp_send_json_success( [ 'templates' => $list ] );
+    }
+
+    public function ajax_delete_template() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+
+        $name = isset( $_POST['name'] ) ? sanitize_text_field( wp_unslash( $_POST['name'] ) ) : '';
+        $list = $this->get_templates();
+        $list = array_values( array_filter( $list, function( $t ) use ( $name ) {
+            return $t['name'] !== $name;
+        } ) );
+        $this->save_templates( $list );
+        wp_send_json_success( [ 'templates' => $list ] );
+    }
+
+    public function ajax_get_template() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+
+        $name = isset( $_POST['name'] ) ? sanitize_text_field( wp_unslash( $_POST['name'] ) ) : '';
+        foreach ( $this->get_templates() as $t ) {
+            if ( $t['name'] === $name ) {
+                wp_send_json_success( $t );
+            }
+        }
+        wp_send_json_error( [ 'message' => 'Шаблон не знайдено' ] );
+    }
+
+    /* ===================== СТОРІНКА ===================== */
+
+    public function render_page() {
+        if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Немає доступу' );
+
+        $templates = $this->get_templates();
+        ?>
+        <div class="wrap">
+            <h1>📧 Розсилка Email <small style="font-size:13px;color:#666;">v<?php echo esc_html( self::VERSION ); ?></small></h1>
+
+            <input type="hidden" id="ens-nonce" value="<?php echo esc_attr( wp_create_nonce( self::NONCE ) ); ?>" />
+
+            <div style="max-width:900px;">
+
+                <!-- ============ ШАБЛОНИ ============ -->
+                <div style="padding:12px;background:#f6f7f7;border:1px solid #c3c4c7;border-radius:4px;margin-bottom:16px;">
+                    <h2 style="margin-top:0;">📁 Шаблони листів</h2>
+
+                    <p>
+                        <label><strong>Вибрати шаблон:</strong></label>
+                        <select id="ens-tpl-select" style="min-width:300px;">
+                            <option value="">— оберіть шаблон —</option>
+                            <?php foreach ( $templates as $t ) : ?>
+                                <option value="<?php echo esc_attr( $t['name'] ); ?>">
+                                    <?php echo esc_html( $t['name'] . ' (' . $t['updated'] . ')' ); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <button type="button" id="ens-tpl-load" class="button">Завантажити</button>
+                        <button type="button" id="ens-tpl-del" class="button" style="color:#b32d2e;">Видалити</button>
+                    </p>
+
+                    <p>
+                        <label><strong>Зберегти поточну тему+текст як шаблон:</strong></label><br>
+                        <input type="text" id="ens-tpl-name" placeholder="Назва шаблону" style="min-width:300px;" />
+                        <button type="button" id="ens-tpl-save" class="button button-primary">💾 Зберегти шаблон</button>
+                        <span id="ens-tpl-msg" style="margin-left:10px;font-weight:600;"></span>
+                    </p>
+                </div>
+
+                <!-- ============ ОТРИМУВАЧІ ============ -->
+                <h2>1. Отримувачі</h2>
+                <p>
+                    <label><strong>Список емейлів (по одному в рядку або через кому):</strong></label>
+                    <textarea id="ens-emails" rows="10" style="width:100%;font-family:monospace;"
+                        placeholder="user1@example.com&#10;user2@example.com"></textarea>
+                </p>
+
+                <p>
+                    <label><strong>Файл (txt / csv) — витягнуться лише емейли:</strong></label><br>
+                    <input type="file" id="ens-file" accept=".txt,.csv,.log,.md" />
+                </p>
+
+                <p>
+                    <button type="button" id="ens-extract-btn" class="button">🔍 Витягнути емейли</button>
+                </p>
+
+                <div id="ens-progress-wrap" style="display:none;margin:10px 0;max-width:600px;">
+                    <div style="background:#e5e5e5;border-radius:4px;overflow:hidden;height:22px;">
+                        <div id="ens-progress-bar" style="width:0%;height:100%;background:#2271b1;color:#fff;text-align:center;line-height:22px;font-size:12px;transition:width .15s;">0%</div>
+                    </div>
+                    <p id="ens-progress-text" style="margin:6px 0;color:#555;"></p>
+                </div>
+
+                <div id="ens-result-wrap" style="display:none;padding:12px;background:#f0f6fc;border:1px solid #2271b1;border-radius:4px;margin:10px 0;max-width:600px;">
+                    <p style="margin:0 0 8px;">✅ Знайдено емейлів: <strong id="ens-result-count">0</strong></p>
+                    <button type="button" id="ens-add-btn" class="button button-primary">➕ Додати в розсилку</button>
+                    <span id="ens-added-msg" style="display:none;margin-left:10px;color:#46b450;font-weight:600;">✓ Додано!</span>
+                </div>
+
+                <hr>
+
+                <!-- ============ ЛИСТ ============ -->
+                <h2>2. Тема листа</h2>
+                <p><input type="text" id="ens-subject" style="width:100%;" /></p>
+
+                <h2>3. Текст повідомлення</h2>
+                <?php
+                wp_editor(
+                    '',
+                    'ens_body',
+                    [
+                        'textarea_name' => 'body',
+                        'textarea_rows' => 15,
+                        'media_buttons' => false,
+                        'teeny'         => false,
+                    ]
+                );
+                ?>
+
+                <h2>4. Вкладення</h2>
+                <p>
+                    <input type="file" id="ens-attachments" multiple />
+                    <br><small>⚠️ Вкладення наразі не передаються через AJAX-відправку (обмеження). Якщо потрібні — напишіть, зробимо окремий режим.</small>
+                </p>
+
+                <hr>
+
+                <!-- ============ ВІДПРАВКА ============ -->
+                <h2>5. Надіслати</h2>
+                <p>
+                    <button type="button" id="ens-send-btn" class="button button-primary button-large">🚀 Надіслати розсилку</button>
+                </p>
+
+                <div id="ens-send-progress-wrap" style="display:none;margin:10px 0;max-width:600px;">
+                    <div style="background:#e5e5e5;border-radius:4px;overflow:hidden;height:22px;">
+                        <div id="ens-send-progress-bar" style="width:0%;height:100%;background:#46b450;color:#fff;text-align:center;line-height:22px;font-size:12px;transition:width .15s;">0%</div>
+                    </div>
+                    <p id="ens-send-progress-text" style="margin:6px 0;color:#555;"></p>
+                </div>
+
+                <div id="ens-report-wrap" style="display:none;margin-top:16px;">
+                    <h2>📊 Звіт про розсилку</h2>
+                    <p>
+                        <strong>Всього:</strong> <span id="ens-r-total">0</span> |
+                        <strong style="color:#46b450;">Доставлено:</strong> <span id="ens-r-ok">0</span> |
+                        <strong style="color:#dc3232;">Помилок:</strong> <span id="ens-r-fail">0</span>
+                    </p>
+                    <table class="widefat striped" id="ens-report-table">
+                        <thead><tr><th style="width:35%;">Email</th><th style="width:20%;">Статус</th><th>Деталі</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+
+            </div>
+        </div>
+
+        <script>
+        (function(){
+            var nonce = document.getElementById('ens-nonce').value;
+            var emailTa    = document.getElementById('ens-emails');
+            var fileInp    = document.getElementById('ens-file');
+            var subjectInp = document.getElementById('ens-subject');
+
+            function getBody(){
+                var ed = window.tinymce && tinymce.get('ens_body');
+                if ( ed && !ed.isHidden() ) return ed.getContent();
+                var ta = document.getElementById('ens_body');
+                return ta ? ta.value : '';
+            }
+            function setBody(html){
+                var ed = window.tinymce && tinymce.get('ens_body');
+                if ( ed && !ed.isHidden() ) { ed.setContent(html); }
+                var ta = document.getElementById('ens_body');
+                if ( ta ) ta.value = html;
+            }
+
+            /* ---------- ВИТЯГ ЕМЕЙЛІВ ---------- */
+            var extractBtn = document.getElementById('ens-extract-btn');
+            var progWrap   = document.getElementById('ens-progress-wrap');
+            var progBar    = document.getElementById('ens-progress-bar');
+            var progText   = document.getElementById('ens-progress-text');
+            var resWrap    = document.getElementById('ens-result-wrap');
+            var resCount   = document.getElementById('ens-result-count');
+            var addBtn     = document.getElementById('ens-add-btn');
+            var addedMsg   = document.getElementById('ens-added-msg');
+            var extracted  = [];
+
+            extractBtn.addEventListener('click', function(){
+                resWrap.style.display = 'none';
+                addedMsg.style.display = 'none';
+                progWrap.style.display = 'block';
+                progBar.style.width = '0%'; progBar.textContent = '0%';
+                progText.textContent = 'Читання…';
+                extractBtn.disabled = true;
+
+                var text = emailTa.value;
+                var file = fileInp.files && fileInp.files[0];
+
+                var steps = [15,40,70,90];
+                var si = 0, labels = ['Читання поля…','Аналіз тексту…','Пошук адрес…','Фільтрація…'];
+                var timer = setInterval(function(){
+                    if (si < steps.length) {
+                        progBar.style.width = steps[si]+'%';
+                        progBar.textContent = steps[si]+'%';
+                        progText.textContent = labels[si];
+                        si++;
+                    }
+                }, 100);
+
+                function done(msg){
+                    clearInterval(timer);
+                    progBar.style.width='100%'; progBar.textContent='100%';
+                    progText.textContent = msg;
+                    extractBtn.disabled = false;
+                }
+
+                function send(txt){
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('POST', ajaxurl, true);
+                    xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+                    xhr.onload = function(){
+                        var r; try { r = JSON.parse(xhr.responseText); } catch(e){ done('⚠️ Помилка відповіді'); return; }
+                        if (!r.success) { done('⚠️ ' + ((r.data&&r.data.message)||'Помилка')); return; }
+                        extracted = r.data.emails || [];
+                        done('Готово! Знайдено: ' + r.data.count);
+                        if (r.data.count > 0) {
+                            resCount.textContent = r.data.count;
+                            resWrap.style.display = 'block';
+                        }
+                    };
+                    xhr.onerror = function(){ done('⚠️ Мережева помилка'); };
+                    xhr.send('action=ens_extract&nonce='+encodeURIComponent(nonce)+'&emails='+encodeURIComponent(txt));
+                }
+
+                if (file) {
+                    var reader = new FileReader();
+                    reader.onload = function(e){ send(text + "\n" + e.target.result); };
+                    reader.onerror = function(){ done('⚠️ Не вдалось прочитати файл'); };
+                    reader.readAsText(file);
+                } else {
+                    send(text);
+                }
+            });
+
+            addBtn.addEventListener('click', function(){
+                if (!extracted.length) return;
+                var cur = emailTa.value.trim();
+                emailTa.value = (cur ? cur + "\n" : "") + extracted.join("\n");
+                addedMsg.style.display = 'inline';
+                emailTa.focus();
+                emailTa.scrollIntoView({behavior:'smooth', block:'center'});
+            });
+
+            /* ---------- ШАБЛОНИ ---------- */
+            var tplSelect = document.getElementById('ens-tpl-select');
+            var tplName   = document.getElementById('ens-tpl-name');
+            var tplMsg    = document.getElementById('ens-tpl-msg');
+
+            function refreshTplSelect(list){
+                var html = '<option value="">— оберіть шаблон —</option>';
+                list.forEach(function(t){
+                    html += '<option value="'+t.name.replace(/"/g,'&quot;')+'">'+
+                            t.name.replace(/</g,'&lt;')+' ('+t.updated+')</option>';
+                });
+                tplSelect.innerHTML = html;
+            }
+
+            document.getElementById('ens-tpl-load').addEventListener('click', function(){
+                var name = tplSelect.value;
+                if (!name) { alert('Оберіть шаблон'); return; }
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', ajaxurl, true);
+                xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+                xhr.onload = function(){
+                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ alert('Помилка'); return; }
+                    if (!r.success) { alert((r.data&&r.data.message)||'Помилка'); return; }
+                    subjectInp.value = r.data.subject || '';
+                    setBody(r.data.body || '');
+                    tplName.value = r.data.name;
+                    tplMsg.style.color = '#46b450';
+                    tplMsg.textContent = '✓ Шаблон завантажено';
+                    setTimeout(function(){ tplMsg.textContent=''; }, 2000);
+                };
+                xhr.send('action=ens_get_template&nonce='+encodeURIComponent(nonce)+'&name='+encodeURIComponent(name));
+            });
+
+            document.getElementById('ens-tpl-save').addEventListener('click', function(){
+                var name = tplName.value.trim();
+                if (!name) { alert('Вкажіть назву шаблону'); return; }
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', ajaxurl, true);
+                xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+                xhr.onload = function(){
+                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ alert('Помилка'); return; }
+                    if (!r.success) { alert((r.data&&r.data.message)||'Помилка'); return; }
+                    refreshTplSelect(r.data.templates);
+                    tplMsg.style.color = '#46b450';
+                    tplMsg.textContent = '✓ Збережено';
+                    setTimeout(function(){ tplMsg.textContent=''; }, 2000);
+                };
+                xhr.send('action=ens_save_template&nonce='+encodeURIComponent(nonce)+
+                         '&name='+encodeURIComponent(name)+
+                         '&subject='+encodeURIComponent(subjectInp.value)+
+                         '&body='+encodeURIComponent(getBody()));
+            });
+
+            document.getElementById('ens-tpl-del').addEventListener('click', function(){
+                var name = tplSelect.value;
+                if (!name) { alert('Оберіть шаблон'); return; }
+                if (!confirm('Видалити шаблон "'+name+'"?')) return;
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', ajaxurl, true);
+                xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+                xhr.onload = function(){
+                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ alert('Помилка'); return; }
+                    if (!r.success) { alert('Помилка'); return; }
+                    refreshTplSelect(r.data.templates);
+                };
+                xhr.send('action=ens_delete_template&nonce='+encodeURIComponent(nonce)+'&name='+encodeURIComponent(name));
+            });
+
+            /* ---------- ВІДПРАВКА (AJAX + прогрес) ---------- */
+            var sendBtn     = document.getElementById('ens-send-btn');
+            var sendWrap    = document.getElementById('ens-send-progress-wrap');
+            var sendBar     = document.getElementById('ens-send-progress-bar');
+            var sendText    = document.getElementById('ens-send-progress-text');
+            var reportWrap  = document.getElementById('ens-report-wrap');
+            var rTotal      = document.getElementById('ens-r-total');
+            var rOk         = document.getElementById('ens-r-ok');
+            var rFail       = document.getElementById('ens-r-fail');
+            var rBody       = document.querySelector('#ens-report-table tbody');
+
+            sendBtn.addEventListener('click', function(){
+                var raw = emailTa.value;
+                var emails = raw.split(/[\s,;]+/).map(function(s){return s.trim();}).filter(function(s){return /.+@.+\..+/.test(s);});
+                // дедублікація
+                var seen = {}, list = [];
+                emails.forEach(function(e){ e = e.toLowerCase(); if (!seen[e]) { seen[e]=1; list.push(e); } });
+
+                var subject = subjectInp.value.trim();
+                var body    = getBody();
+
+                if (!list.length)  { alert('Немає отримувачів'); return; }
+                if (!subject)      { alert('Вкажіть тему'); return; }
+                if (!body.trim())  { alert('Введіть текст листа'); return; }
+
+                if (!confirm('Надіслати лист ' + list.length + ' отримувачам?')) return;
+
+                sendBtn.disabled = true;
+                sendWrap.style.display = 'block';
+                reportWrap.style.display = 'none';
+                rBody.innerHTML = '';
+                rTotal.textContent = list.length;
+                rOk.textContent = '0';
+                rFail.textContent = '0';
+                sendBar.style.width = '0%'; sendBar.textContent = '0%';
+                sendText.textContent = 'Початок…';
+
+                var offset = 0, chunk = 5;
+                var sent = 0, failed = 0;
+
+                function nextBatch(){
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('POST', ajaxurl, true);
+                    xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+                    xhr.onload = function(){
+                        var r; try { r = JSON.parse(xhr.responseText); } catch(e){
+                            sendText.textContent = '⚠️ Помилка відповіді на offset ' + offset;
+                            sendBtn.disabled = false;
+                            return;
+                        }
+                        if (!r.success) {
+                            sendText.textContent = '⚠️ ' + ((r.data&&r.data.message)||'Помилка');
+                            sendBtn.disabled = false;
+                            return;
+                        }
+                        var d = r.data;
+                        d.items.forEach(function(it){
+                            if (it.ok) sent++; else failed++;
+                            var tr = document.createElement('tr');
+                            var st = it.ok ? '<span style="color:#46b450;">✅ Доставлено</span>'
+                                           : '<span style="color:#dc3232;">❌ Помилка</span>';
+                            tr.innerHTML = '<td>'+it.email.replace(/</g,'&lt;')+'</td><td>'+st+'</td><td>'+it.message+'</td>';
+                            rBody.appendChild(tr);
+                        });
+                        rOk.textContent = sent;
+                        rFail.textContent = failed;
+
+                        offset = d.offset;
+                        var pct = Math.round((offset / d.total) * 100);
+                        sendBar.style.width = pct + '%';
+                        sendBar.textContent = pct + '%';
+                        sendText.textContent = 'Надіслано ' + offset + ' з ' + d.total + ' (OK: '+sent+', помилок: '+failed+')';
+
+                        if (d.done) {
+                            sendText.textContent = '✅ Готово! Доставлено: '+sent+', помилок: '+failed;
+                            sendBtn.disabled = false;
+                            reportWrap.style.display = 'block';
+                            reportWrap.scrollIntoView({behavior:'smooth', block:'start'});
+                        } else {
+                            setTimeout(nextBatch, 200);
+                        }
+                    };
+                    xhr.onerror = function(){
+                        sendText.textContent = '⚠️ Мережева помилка';
+                        sendBtn.disabled = false;
+                    };
+                    var payload = 'action=ens_send_batch&nonce='+encodeURIComponent(nonce)+
+                                  '&emails='+encodeURIComponent(JSON.stringify(list))+
+                                  '&subject='+encodeURIComponent(subject)+
+                                  '&body='+encodeURIComponent(body)+
+                                  '&offset='+offset+
+                                  '&chunk='+chunk;
+                    xhr.send(payload);
+                }
+
+                nextBatch();
+            });
+        })();
+        </script>
+        <?php
+    }
+}
+
+new ENS_Newsletter();
