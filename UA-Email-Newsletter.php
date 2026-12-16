@@ -1,10 +1,17 @@
 <?php
 /**
- * Plugin Name: Email Newsletter Sender
- * Description: Розсилка емейлів: AJAX-витяг, AJAX-відправка з прогрес-баром, шаблони листів, вкладення, звіт.
- * Version: 1.3.0
- * Author: You
- * License: GPL2
+ * Plugin Name: UA Email Newsletter
+ * Plugin URI: https://uaserver.pp.ua/
+ * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
+ * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
+ * Version: 1.4.0
+ * Requires at least: 6.0
+ * Requires PHP: 7.4
+ * Author: UAServer
+ * Author URI: https://uaserver.pp.ua/
+ * Text Domain: ua-email-newsletter
+ * Domain Path: /languages
+ * License: GPL-2.0-or-later
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -12,11 +19,11 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class ENS_Newsletter {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.3.0';
+    const VERSION = '1.4.0';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
-        add_action( 'admin_menu', [ $this, 'menu' ] );
+        add_action( 'admin_menu', [ $this, 'menu' ], 65 );
         add_action( 'wp_ajax_ens_extract', [ $this, 'ajax_extract' ] );
         add_action( 'wp_ajax_ens_send_batch', [ $this, 'ajax_send_batch' ] );
         add_action( 'wp_ajax_ens_save_template', [ $this, 'ajax_save_template' ] );
@@ -25,15 +32,12 @@ class ENS_Newsletter {
     }
 
     public function menu() {
-        add_menu_page(
-            'Розсилка Email',
-            'Розсилка Email',
-            'manage_options',
-            'ens-newsletter',
-            [ $this, 'render_page' ],
-            'dashicons-email-alt',
-            26
-        );
+        if (class_exists('UAPM_Plugin') || class_exists('UAPM_Admin')) {
+            $capability = current_user_can('uapm_manage_projects') ? 'uapm_manage_projects' : 'manage_options';
+            add_submenu_page('uapm', 'Email Newsletter', 'Email розсилка', $capability, 'ens-newsletter', [ $this, 'render_page' ]);
+        } else {
+            add_menu_page('Email Newsletter', 'Email розсилка', 'manage_options', 'ens-newsletter', [ $this, 'render_page' ], 'dashicons-email-alt', 26);
+        }
     }
 
     /* ===================== ДОПОМІЖНЕ ===================== */
@@ -82,7 +86,7 @@ class ENS_Newsletter {
         $offset  = isset( $_POST['offset'] )  ? (int) $_POST['offset'] : 0;
         $chunk   = isset( $_POST['chunk'] )   ? (int) $_POST['chunk']  : 5;
 
-        if ( empty( $emails ) )    wp_send_json_error( [ 'message' => 'Порожній список' ] );
+        $emails = array_values(array_unique(array_filter(array_map('strtolower', array_map('sanitize_email', $emails)), 'is_email')));\n        if ( empty( $emails ) )    wp_send_json_error( [ 'message' => 'Порожній або некоректний список email' ] );
         if ( empty( $subject ) )   wp_send_json_error( [ 'message' => 'Немає теми' ] );
         if ( empty( $body ) )      wp_send_json_error( [ 'message' => 'Немає тексту' ] );
 
@@ -230,7 +234,7 @@ class ENS_Newsletter {
                 </p>
 
                 <p>
-                    <button type="button" id="ens-extract-btn" class="button">🔍 Витягнути емейли</button>
+                    <button type="button" id="ens-extract-btn" class="button button-primary">Очистити від мотлоху</button> <span style="color:#646970;">Залишить лише унікальні email-адреси з поля та/або завантаженого файлу.</span>
                 </p>
 
                 <div id="ens-progress-wrap" style="display:none;margin:10px 0;max-width:600px;">
@@ -570,5 +574,79 @@ class ENS_Newsletter {
         <?php
     }
 }
+
+
+// GitHub Releases updater. The plugin remains independently installable and updateable.
+final class UA_Email_Newsletter_Updater {
+    const REPO = 'portallcomua/UA-Email-Newsletter';
+    const VERSION = '1.4.0';
+
+    public static function init() {
+        add_filter('pre_set_site_transient_update_plugins', array(__CLASS__, 'inject_update'));
+        add_filter('plugins_api', array(__CLASS__, 'plugin_info'), 20, 3);
+    }
+
+    private static function release() {
+        $cached = get_transient('ua_email_newsletter_latest_release');
+        if (is_array($cached)) return $cached;
+        $response = wp_remote_get('https://api.github.com/repos/' . self::REPO . '/releases/latest', array(
+            'timeout' => 12,
+            'headers' => array('Accept' => 'application/vnd.github+json', 'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater')
+        ));
+        if (is_wp_error($response) || 200 !== wp_remote_retrieve_response_code($response)) return array();
+        $data = json_decode(wp_remote_retrieve_body($response), true);
+        if (!is_array($data) || empty($data['tag_name'])) return array();
+        set_transient('ua_email_newsletter_latest_release', $data, 6 * HOUR_IN_SECONDS);
+        return $data;
+    }
+
+    private static function zip_url($release) {
+        if (!empty($release['assets']) && is_array($release['assets'])) {
+            foreach ($release['assets'] as $asset) {
+                if (!empty($asset['name']) && 'ua-email-newsletter.zip' === strtolower($asset['name']) && !empty($asset['browser_download_url'])) {
+                    return esc_url_raw($asset['browser_download_url']);
+                }
+            }
+        }
+        return !empty($release['zipball_url']) ? esc_url_raw($release['zipball_url']) : '';
+    }
+
+    public static function inject_update($transient) {
+        if (!is_object($transient) || empty($transient->checked)) return $transient;
+        $plugin = plugin_basename(__FILE__);
+        $release = self::release();
+        $version = isset($release['tag_name']) ? ltrim((string) $release['tag_name'], 'vV') : '';
+        $package = self::zip_url($release);
+        if ($version && $package && version_compare($version, self::VERSION, '>')) {
+            $transient->response[$plugin] = (object) array(
+                'slug' => 'ua-email-newsletter',
+                'plugin' => $plugin,
+                'new_version' => $version,
+                'url' => 'https://github.com/' . self::REPO,
+                'package' => $package,
+                'tested' => '6.9',
+                'requires' => '6.0',
+                'requires_php' => '7.4'
+            );
+        }
+        return $transient;
+    }
+
+    public static function plugin_info($result, $action, $args) {
+        if ('plugin_information' !== $action || empty($args->slug) || 'ua-email-newsletter' !== $args->slug) return $result;
+        $release = self::release();
+        if (!$release) return $result;
+        return (object) array(
+            'name' => 'UA Email Newsletter',
+            'slug' => 'ua-email-newsletter',
+            'version' => ltrim((string) ($release['tag_name'] ?? self::VERSION), 'vV'),
+            'author' => '<a href="https://uaserver.pp.ua/">UAServer</a>',
+            'homepage' => 'https://github.com/' . self::REPO,
+            'download_link' => self::zip_url($release),
+            'sections' => array('description' => 'Email campaigns, templates, recipient cleanup and batch sending for WordPress.', 'changelog' => wp_kses_post($release['body'] ?? ''))
+        );
+    }
+}
+add_action('plugins_loaded', array('UA_Email_Newsletter_Updater', 'init'), 30);
 
 new ENS_Newsletter();
