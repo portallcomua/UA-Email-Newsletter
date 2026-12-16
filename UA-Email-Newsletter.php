@@ -585,7 +585,7 @@ class UAServer_UA_Email_Newsletter_143 {
 // GitHub Releases updater. The plugin remains independently installable and updateable.
 final class UAServer_UA_Email_Newsletter_Updater_143 {
     const REPO = 'portallcomua/UA-Email-Newsletter';
-    const VERSION = '1.4.3';
+    const VERSION = '1.5.0';
 
     public static function init() {
         add_filter('pre_set_site_transient_update_plugins', array(__CLASS__, 'inject_update'));
