@@ -503,7 +503,7 @@ class ENS_Newsletter {
 
             sendBtn.addEventListener('click', function(){
                 var raw = emailTa.value;
-                var emails = raw.match(/[A-Z0-9._%+\\-]+@[A-Z0-9.\\-]+\\.[A-Z]{2,}/ig) || [];
+                var emails = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/ig) || [];
                 // дедублікація
                 var seen = {}, list = [];
                 emails.forEach(function(e){ e = e.toLowerCase(); if (!seen[e]) { seen[e]=1; list.push(e); } });
