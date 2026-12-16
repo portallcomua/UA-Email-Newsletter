@@ -23,7 +23,7 @@ class ENS_Newsletter {
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
-        add_action( 'admin_menu', [ $this, 'menu' ], 65 );
+        add_action( 'admin_menu', [ $this, 'menu' ], 65 );\n        add_action( 'plugins_loaded', function() { load_plugin_textdomain('ua-email-newsletter', false, dirname(plugin_basename(__FILE__)) . '/languages'); } );
         add_action( 'wp_ajax_ens_extract', [ $this, 'ajax_extract' ] );
         add_action( 'wp_ajax_ens_send_batch', [ $this, 'ajax_send_batch' ] );
         add_action( 'wp_ajax_ens_save_template', [ $this, 'ajax_save_template' ] );
