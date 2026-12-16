@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.4.0
+ * Version: 1.4.1
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class ENS_Newsletter {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.4.0';
+    const VERSION = '1.4.1';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -150,7 +150,8 @@ class ENS_Newsletter {
 
         if ( $name === '' ) wp_send_json_error( [ 'message' => 'Вкажіть назву шаблону' ] );
 
-        $list = $this->get_templates();
+        $list = get_option(self::OPT_TPL, array());
+        if (!is_array($list)) $list = array();
         // Якщо такий самий імені є — оновлюємо
         $found = false;
         foreach ( $list as &$t ) {
@@ -174,7 +175,7 @@ class ENS_Newsletter {
         }
 
         $this->save_templates( $list );
-        wp_send_json_success( [ 'templates' => $list ] );
+        wp_send_json_success( [ 'templates' => $this->get_templates() ] );
     }
 
     public function ajax_delete_template() {
