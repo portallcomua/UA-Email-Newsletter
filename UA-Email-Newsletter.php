@@ -23,7 +23,8 @@ class ENS_Newsletter {
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
-        add_action( 'admin_menu', [ $this, 'menu' ], 65 );\n        add_action( 'plugins_loaded', function() { load_plugin_textdomain('ua-email-newsletter', false, dirname(plugin_basename(__FILE__)) . '/languages'); } );
+        add_action( 'admin_menu', [ $this, 'menu' ], 65 );
+        add_action( 'plugins_loaded', function() { load_plugin_textdomain('ua-email-newsletter', false, dirname(plugin_basename(__FILE__)) . '/languages'); } );
         add_action( 'wp_ajax_ens_extract', [ $this, 'ajax_extract' ] );
         add_action( 'wp_ajax_ens_send_batch', [ $this, 'ajax_send_batch' ] );
         add_action( 'wp_ajax_ens_save_template', [ $this, 'ajax_save_template' ] );
@@ -107,7 +108,8 @@ class ENS_Newsletter {
         $offset  = isset( $_POST['offset'] )  ? (int) $_POST['offset'] : 0;
         $chunk   = isset( $_POST['chunk'] )   ? (int) $_POST['chunk']  : 5;
 
-        $emails = array_values(array_unique(array_filter(array_map('strtolower', array_map('sanitize_email', $emails)), 'is_email')));\n        if ( empty( $emails ) )    wp_send_json_error( [ 'message' => 'Порожній або некоректний список email' ] );
+        $emails = array_values(array_unique(array_filter(array_map('strtolower', array_map('sanitize_email', $emails)), 'is_email')));
+        if ( empty( $emails ) )    wp_send_json_error( [ 'message' => 'Порожній або некоректний список email' ] );
         if ( empty( $subject ) )   wp_send_json_error( [ 'message' => 'Немає теми' ] );
         if ( empty( $body ) )      wp_send_json_error( [ 'message' => 'Немає тексту' ] );
 
