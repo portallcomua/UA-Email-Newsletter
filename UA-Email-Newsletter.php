@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.5.3
+ * Version: 1.5.4
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.5.3';
+    const VERSION = '1.5.4';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -217,16 +217,10 @@ class UAServer_UA_Email_Newsletter_143 {
                                 </option>
                             <?php endforeach; ?>
                         </select>
-                        <button type="button" id="ens-tpl-load" class="button">Завантажити</button>
-                        <button type="button" id="ens-tpl-del" class="button" style="color:#b32d2e;">Видалити</button>
-                    </p>
-
-                    <p>
-                        <label><strong>Зберегти поточну тему+текст як шаблон:</strong></label><br>
-                        <input type="text" id="ens-tpl-name" placeholder="Назва шаблону" style="min-width:300px;" />
-                        <button type="button" id="ens-tpl-save" class="button button-primary">💾 Зберегти шаблон</button>
                         <span id="ens-tpl-msg" style="margin-left:10px;font-weight:600;"></span>
                     </p>
+
+                    <p style="margin:6px 0 0;color:#646970;">Вибір шаблону автоматично завантажує тему та текст листа.</p>
                 </div>
 
                 <!-- ============ ОТРИМУВАЧІ ============ -->
@@ -261,10 +255,8 @@ class UAServer_UA_Email_Newsletter_143 {
                 <hr>
 
                 <!-- ============ ЛИСТ ============ -->
-                <h2>2. Тема листа</h2>
-                <p><input type="text" id="ens-subject" readonly aria-readonly="true" style="width:100%;" /></p>
-
-                <h2>3. Текст повідомлення</h2>
+                <div style="display:none" aria-hidden="true">
+                <input type="text" id="ens-subject" readonly aria-readonly="true" />
                 <?php
                 wp_editor(
                     '',
@@ -278,18 +270,14 @@ class UAServer_UA_Email_Newsletter_143 {
                 );
                 ?>
 
-                <h2>4. Вкладення</h2>
-                <p>
-                    <input type="file" id="ens-attachments" multiple />
-                    <br><small>⚠️ Вкладення наразі не передаються через AJAX-відправку (обмеження). Якщо потрібні — напишіть, зробимо окремий режим.</small>
-                </p>
+</div>
 
                 <hr>
 
                 <!-- ============ ВІДПРАВКА ============ -->
-                <h2>5. Надіслати</h2>
+                <h2>Розсилка</h2>
                 <p>
-                    <button type="button" id="ens-send-btn" class="button button-primary button-large">🚀 Надіслати розсилку</button>
+                    <button type="button" id="ens-send-btn" class="button button-primary button-large">Розіслати</button>
                 </p>
 
                 <div id="ens-send-progress-wrap" style="display:none;margin:10px 0;max-width:600px;">
@@ -412,8 +400,7 @@ class UAServer_UA_Email_Newsletter_143 {
 
             /* ---------- ШАБЛОНИ ---------- */
             var tplSelect = document.getElementById('ens-tpl-select');
-            var tplName   = document.getElementById('ens-tpl-name');
-            var tplMsg    = document.getElementById('ens-tpl-msg');
+            var tplMsg    = document.getElementById('ens-tpl-msg') || {style:{},textContent:''};
             // The campaign content is sourced from a saved template, not edited in the campaign form.
             if (window.tinymce) { var ed = tinymce.get('ens_body'); if (ed && ed.mode) ed.mode.set('readonly'); }
             var bodyField = document.getElementById('ens_body'); if (bodyField) bodyField.readOnly = true;
@@ -427,60 +414,23 @@ class UAServer_UA_Email_Newsletter_143 {
                 tplSelect.innerHTML = html;
             }
 
-            document.getElementById('ens-tpl-load').addEventListener('click', function(){
+            function loadSelectedTemplate(){
                 var name = tplSelect.value;
-                if (!name) { alert('Оберіть шаблон'); return; }
+                if (!name) { subjectInp.value=''; setBody(''); return; }
                 var xhr = new XMLHttpRequest();
                 xhr.open('POST', ajaxurl, true);
                 xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
                 xhr.onload = function(){
-                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ alert('Помилка'); return; }
-                    if (!r.success) { alert((r.data&&r.data.message)||'Помилка'); return; }
+                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ tplMsg.textContent='Не вдалося завантажити шаблон'; return; }
+                    if (!r.success) { tplMsg.textContent=(r.data&&r.data.message)||'Помилка'; return; }
                     subjectInp.value = r.data.subject || '';
                     setBody(r.data.body || '');
-                    tplName.value = r.data.name;
-                    tplMsg.style.color = '#46b450';
-                    tplMsg.textContent = '✓ Шаблон завантажено';
-                    setTimeout(function(){ tplMsg.textContent=''; }, 2000);
+                    tplMsg.style.color = '#2271b1';
+                    tplMsg.textContent = 'Шаблон: ' + (r.data.name || name);
                 };
                 xhr.send('action=ens_get_template&nonce='+encodeURIComponent(nonce)+'&name='+encodeURIComponent(name));
-            });
-
-            document.getElementById('ens-tpl-save').addEventListener('click', function(){
-                var name = tplName.value.trim();
-                if (!name) { alert('Вкажіть назву шаблону'); return; }
-                if (!getBody().trim() || !subjectInp.value.trim()) { alert('Спочатку завантажте готовий шаблон'); return; }
-                var xhr = new XMLHttpRequest();
-                xhr.open('POST', ajaxurl, true);
-                xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
-                xhr.onload = function(){
-                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ alert('Помилка'); return; }
-                    if (!r.success) { alert((r.data&&r.data.message)||'Помилка'); return; }
-                    refreshTplSelect(r.data.templates);
-                    tplMsg.style.color = '#46b450';
-                    tplMsg.textContent = '✓ Збережено';
-                    setTimeout(function(){ tplMsg.textContent=''; }, 2000);
-                };
-                xhr.send('action=ens_save_template&nonce='+encodeURIComponent(nonce)+
-                         '&name='+encodeURIComponent(name)+
-                         '&subject='+encodeURIComponent(subjectInp.value)+
-                         '&body='+encodeURIComponent(getBody()));
-            });
-
-            document.getElementById('ens-tpl-del').addEventListener('click', function(){
-                var name = tplSelect.value;
-                if (!name) { alert('Оберіть шаблон'); return; }
-                if (!confirm('Видалити шаблон "'+name+'"?')) return;
-                var xhr = new XMLHttpRequest();
-                xhr.open('POST', ajaxurl, true);
-                xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
-                xhr.onload = function(){
-                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ alert('Помилка'); return; }
-                    if (!r.success) { alert('Помилка'); return; }
-                    refreshTplSelect(r.data.templates);
-                };
-                xhr.send('action=ens_delete_template&nonce='+encodeURIComponent(nonce)+'&name='+encodeURIComponent(name));
-            });
+            }
+            tplSelect.addEventListener('change', loadSelectedTemplate);
 
             /* ---------- ВІДПРАВКА (AJAX + прогрес) ---------- */
             var sendBtn     = document.getElementById('ens-send-btn');
@@ -509,7 +459,6 @@ class UAServer_UA_Email_Newsletter_143 {
                 if (!subject)      { alert('Вкажіть тему'); return; }
                 if (!body.trim())  { alert('У вибраному шаблоні немає тексту листа'); return; }
 
-                if (!confirm('Надіслати лист ' + list.length + ' отримувачам?')) return;
 
                 sendBtn.disabled = true;
                 sendWrap.style.display = 'block';
@@ -521,7 +470,7 @@ class UAServer_UA_Email_Newsletter_143 {
                 sendBar.style.width = '0%'; sendBar.textContent = '0%';
                 sendText.textContent = 'Початок…';
 
-                var offset = 0, chunk = 5;
+                var offset = 0, chunk = 25;
                 var sent = 0, failed = 0;
 
                 function nextBatch(){
@@ -591,7 +540,7 @@ class UAServer_UA_Email_Newsletter_143 {
 // GitHub Releases updater. Mirrors the proven UA Project Manager updater flow.
 final class UAServer_UA_Email_Newsletter_Updater_143 {
     const REPO = 'portallcomua/UA-Email-Newsletter';
-    const CACHE_KEY = 'ua_email_newsletter_release_153';
+    const CACHE_KEY = 'ua_email_newsletter_release_154';
     const CACHE_TTL = 900;
 
     private static $cache = null;
@@ -644,7 +593,7 @@ final class UAServer_UA_Email_Newsletter_Updater_143 {
         if (!empty($plugins[$plugin_file]['Version'])) {
             return (string) $plugins[$plugin_file]['Version'];
         }
-        return '1.5.3';
+        return '1.5.4';
     }
 
     private static function release($force = false) {
@@ -664,7 +613,7 @@ final class UAServer_UA_Email_Newsletter_Updater_143 {
             'redirection' => 3,
             'headers' => array(
                 'Accept' => 'application/vnd.github+json',
-                'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.3',
+                'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.4',
                 'X-GitHub-Api-Version' => '2022-11-28',
             ),
         );
@@ -686,7 +635,7 @@ final class UAServer_UA_Email_Newsletter_Updater_143 {
                 'redirection' => 5,
                 'headers' => array(
                     'Accept' => 'text/html',
-                    'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.3',
+                    'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.4',
                 ),
             ));
             if (!is_wp_error($page) && 200 === (int) wp_remote_retrieve_response_code($page)) {
