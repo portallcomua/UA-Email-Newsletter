@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.5.6
+ * Version: 1.5.7
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.5.6';
+    const VERSION = '1.5.7';
     const OPT_TPL = 'ens_templates';
     const OPT_SETTINGS = 'ens_settings';
 
@@ -28,6 +28,8 @@ class UAServer_UA_Email_Newsletter_143 {
         add_action( 'admin_init', [ $this, 'register_settings' ] );
         add_action( 'plugins_loaded', function() { load_plugin_textdomain('ua-email-newsletter', false, dirname(plugin_basename(__FILE__)) . '/languages'); } );
         add_action( 'wp_ajax_ens_extract', [ $this, 'ajax_extract' ] );
+        add_action( 'wp_ajax_ens_save_report', [ $this, 'ajax_save_report' ] );
+        add_action( 'wp_ajax_ens_get_reports', [ $this, 'ajax_get_reports' ] );
         add_action( 'wp_ajax_ens_send_batch', [ $this, 'ajax_send_batch' ] );
         add_action( 'wp_ajax_ens_save_template', [ $this, 'ajax_save_template' ] );
         add_action( 'wp_ajax_ens_delete_template', [ $this, 'ajax_delete_template' ] );
@@ -104,10 +106,14 @@ class UAServer_UA_Email_Newsletter_143 {
         if ( ! $this->can_manage() ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
 
         $raw = isset( $_POST['emails'] ) ? wp_unslash( $_POST['emails'] ) : '';
+        preg_match_all( '/[A-Z0-9._%+\\-]+@[A-Z0-9.\\-]+\\.[A-Z]{2,}/i', (string) $raw, $matches );
+        $raw_count = count( $matches[0] ?? [] );
         $emails = $this->extract_emails( $raw );
+        $duplicates = max( 0, $raw_count - count( $emails ) );
 
         wp_send_json_success( [
             'count'  => count( $emails ),
+            'duplicates' => $duplicates,
             'emails' => $emails,
             'list'   => implode( "\n", $emails ),
         ] );
@@ -153,6 +159,60 @@ class UAServer_UA_Email_Newsletter_143 {
             'total'   => $total,
             'done'    => $next >= $total,
         ] );
+    }
+
+    /* ===================== ЗВІТИ РОЗСИЛОК ===================== */
+
+    public function ajax_save_report() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! $this->can_manage() ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+
+        $emails = isset( $_POST['emails'] ) ? json_decode( wp_unslash( $_POST['emails'] ), true ) : [];
+        $results = isset( $_POST['results'] ) ? json_decode( wp_unslash( $_POST['results'] ), true ) : [];
+        $emails = is_array( $emails ) ? $emails : [];
+        $results = is_array( $results ) ? $results : [];
+        $clean_emails = $this->extract_emails( implode( "\\n", array_map( 'strval', $emails ) ) );
+        $clean_results = [];
+        foreach ( $results as $item ) {
+            if ( ! is_array( $item ) ) continue;
+            $email = sanitize_email( $item['email'] ?? '' );
+            if ( ! is_email( $email ) ) continue;
+            $clean_results[] = [
+                'email' => strtolower( $email ),
+                'ok' => ! empty( $item['ok'] ) ? 1 : 0,
+                'message' => sanitize_text_field( $item['message'] ?? '' ),
+            ];
+        }
+        $subject = sanitize_text_field( wp_unslash( $_POST['subject'] ?? '' ) );
+        $body = wp_kses_post( wp_unslash( $_POST['body'] ?? '' ) );
+        $template = sanitize_text_field( wp_unslash( $_POST['template'] ?? '' ) );
+        if ( ! $clean_emails || $subject === '' || trim( wp_strip_all_tags( $body ) ) === '' ) {
+            wp_send_json_error( [ 'message' => 'Недостатньо даних для збереження звіту.' ] );
+        }
+        $reports = get_option( 'ens_reports', [] );
+        if ( ! is_array( $reports ) ) $reports = [];
+        array_unshift( $reports, [
+            'id' => wp_generate_uuid4(),
+            'name' => $template ?: 'Розсилка',
+            'subject' => $subject,
+            'body' => $body,
+            'created' => current_time( 'mysql' ),
+            'total' => count( $clean_emails ),
+            'sent' => count( array_filter( $clean_results, static function( $item ) { return ! empty( $item['ok'] ); } ) ),
+            'failed' => count( array_filter( $clean_results, static function( $item ) { return empty( $item['ok'] ); } ) ),
+            'emails' => $clean_emails,
+            'results' => $clean_results,
+        ] );
+        $reports = array_slice( $reports, 0, 100 );
+        update_option( 'ens_reports', $reports, false );
+        wp_send_json_success( [ 'reports' => $reports ] );
+    }
+
+    public function ajax_get_reports() {
+        check_ajax_referer( self::NONCE, 'nonce' );
+        if ( ! $this->can_manage() ) wp_send_json_error( [ 'message' => 'Немає доступу' ] );
+        $reports = get_option( 'ens_reports', [] );
+        wp_send_json_success( [ 'reports' => is_array( $reports ) ? $reports : [] ] );
     }
 
     /* ===================== AJAX: ШАБЛОНИ ===================== */
@@ -309,7 +369,7 @@ class UAServer_UA_Email_Newsletter_143 {
                 </p>
 
                 <p>
-                    <button type="button" id="ens-extract-btn" class="button button-primary">Очистити від мотлоху</button> <span style="color:#646970;">Залишить лише унікальні email-адреси з поля та/або завантаженого файлу.</span>
+                    <button type="button" id="ens-extract-btn" class="button button-primary">Видалити дублі</button> <span id="ens-duplicate-stats" style="margin-left:8px;font-weight:600;">Видалено 0 дублів</span> <span style="color:#646970;">Залишить лише унікальні email-адреси з поля та всіх завантажених файлів.</span>
                 </p>
 
                 <div id="ens-progress-wrap" style="display:none;margin:10px 0;max-width:600px;">
@@ -366,6 +426,11 @@ class UAServer_UA_Email_Newsletter_143 {
                     </table>
                 </div>
 
+                <div id="ens-saved-reports" style="margin-top:28px;">
+                    <h2>Історія розсилок</h2>
+                    <table class="widefat striped" id="ens-saved-reports-table"><thead><tr><th>Назва</th><th>Дата</th><th>Отримувачі</th><th>Успішно</th><th>Помилки</th></tr></thead><tbody><tr><td colspan="5">Завантаження звітів…</td></tr></tbody></table>
+                </div>
+
             </div>
         </div>
 
@@ -397,6 +462,7 @@ class UAServer_UA_Email_Newsletter_143 {
             var resWrap    = document.getElementById('ens-result-wrap');
             var resCount   = document.getElementById('ens-result-count');
             var extracted  = [];
+            var duplicateStats = document.getElementById('ens-duplicate-stats');
 
             extractBtn.addEventListener('click', function(){
                 resWrap.style.display = 'none';
@@ -434,6 +500,7 @@ class UAServer_UA_Email_Newsletter_143 {
                         var r; try { r = JSON.parse(xhr.responseText); } catch(e){ done('⚠️ Помилка відповіді'); return; }
                         if (!r.success) { done('⚠️ ' + ((r.data&&r.data.message)||'Помилка')); return; }
                         extracted = r.data.emails || [];
+                        if (duplicateStats) duplicateStats.textContent = 'Видалено ' + (r.data.duplicates || 0) + ' дублів';
                         if (extracted.length) {
                             emailTa.value = extracted.join("\n");
                             if (fileInp) fileInp.value = '';
@@ -654,7 +721,49 @@ class UAServer_UA_Email_Newsletter_143 {
             var rOk         = document.getElementById('ens-r-ok');
             var rFail       = document.getElementById('ens-r-fail');
             var rBody       = document.querySelector('#ens-report-table tbody');
+            var savedReportsBody = document.querySelector('#ens-saved-reports-table tbody');
+            var sendResults = [];
 
+            function postReport(action, values, callback){
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', ajaxurl, true);
+                xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+                xhr.onload = function(){ var r; try { r=JSON.parse(xhr.responseText); } catch(e){ callback({success:false}); return; } callback(r); };
+                xhr.onerror = function(){ callback({success:false}); };
+                var payload='action='+encodeURIComponent(action)+'&nonce='+encodeURIComponent(nonce);
+                Object.keys(values||{}).forEach(function(k){payload+='&'+encodeURIComponent(k)+'='+encodeURIComponent(values[k]);});
+                xhr.send(payload);
+            }
+            function renderSavedReports(reports){
+                if(!savedReportsBody)return;
+                savedReportsBody.innerHTML='';
+                if(!reports||!reports.length){savedReportsBody.innerHTML='<tr><td colspan="5">Збережених звітів поки немає.</td></tr>';return;}
+                reports.forEach(function(report){
+                    var tr=document.createElement('tr');
+                    var title=document.createElement('button');title.type='button';title.className='button-link';title.textContent=report.name||'Розсилка';
+                    var titleCell=document.createElement('td');titleCell.appendChild(title);
+                    var date=document.createElement('td');date.textContent=report.created||'';
+                    var total=document.createElement('td');total.textContent=report.total||0;
+                    var sent=document.createElement('td');sent.textContent=report.sent||0;
+                    var failed=document.createElement('td');failed.textContent=report.failed||0;
+                    tr.appendChild(titleCell);tr.appendChild(date);tr.appendChild(total);tr.appendChild(sent);tr.appendChild(failed);
+                    var details=document.createElement('tr');details.style.display='none';var cell=document.createElement('td');cell.colSpan=5;
+                    var summary=document.createElement('p');summary.textContent='Тема: '+(report.subject||'')+' · Email: '+((report.emails||[]).length);
+                    var list=document.createElement('textarea');list.readOnly=true;list.rows=6;list.style.width='100%';list.value=(report.results||[]).map(function(x){return x.email+' — '+(x.ok?'OK':'Помилка')+(x.message?' ('+x.message+')':'');}).join('\n');
+                    var repeat=document.createElement('button');repeat.type='button';repeat.className='button button-primary';repeat.textContent='Повторити розсилку';
+                    repeat.addEventListener('click',function(){emailTa.value=(report.emails||[]).join('\n');subjectInp.value=report.subject||'';setBody(report.body||'');tplSelect.value='';tplName.value=report.name||'Повторна розсилка';showTemplateEditor(false);setTemplateEditorReadonly(false);emailTa.scrollIntoView({behavior:'smooth',block:'center'});});
+                    cell.appendChild(summary);cell.appendChild(list);cell.appendChild(document.createElement('br'));cell.appendChild(repeat);details.appendChild(cell);
+                    title.addEventListener('click',function(){details.style.display=details.style.display==='none'?'':'none';});
+                    savedReportsBody.appendChild(tr);savedReportsBody.appendChild(details);
+                });
+            }
+            function saveCompletedReport(emails, subject, body, template){
+                postReport('ens_save_report',{emails:JSON.stringify(emails),results:JSON.stringify(sendResults),subject:subject,body:body,template:template},function(r){
+                    if(r.success)renderSavedReports(r.data.reports||[]);
+                    else if(sendText)sendText.textContent += ' Звіт не збережено.';
+                });
+            }
+            postReport('ens_get_reports',{},function(r){if(r.success)renderSavedReports(r.data.reports||[]);});
             sendBtn.addEventListener('click', function(){
                 var raw = emailTa.value;
                 var emails = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/ig) || [];
@@ -664,8 +773,6 @@ class UAServer_UA_Email_Newsletter_143 {
 
                 var subject = subjectInp.value.trim();
                 var body    = getBody();
-
-                if (!tplSelect.value) { alert('Спочатку виберіть готовий шаблон листа'); return; }
 
                 if (!list.length)  { alert('Немає отримувачів'); return; }
                 if (!subject)      { alert('Вкажіть тему'); return; }
@@ -684,6 +791,7 @@ class UAServer_UA_Email_Newsletter_143 {
 
                 var offset = 0, chunk = 25;
                 var sent = 0, failed = 0;
+                sendResults = [];
 
                 function nextBatch(){
                     var xhr = new XMLHttpRequest();
@@ -703,6 +811,7 @@ class UAServer_UA_Email_Newsletter_143 {
                         var d = r.data;
                         d.items.forEach(function(it){
                             if (it.ok) sent++; else failed++;
+                            sendResults.push({email:it.email,ok:!!it.ok,message:it.message||''});
                             var tr = document.createElement('tr');
                             var st = it.ok ? '<span style="color:#46b450;">✅ Доставлено</span>'
                                            : '<span style="color:#dc3232;">❌ Помилка</span>';
@@ -723,6 +832,7 @@ class UAServer_UA_Email_Newsletter_143 {
                             sendBtn.disabled = false;
                             reportWrap.style.display = 'block';
                             reportWrap.scrollIntoView({behavior:'smooth', block:'start'});
+                            saveCompletedReport(list, subject, body, tplName.value || 'Розсилка');
                         } else {
                             setTimeout(nextBatch, 200);
                         }
