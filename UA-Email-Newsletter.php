@@ -226,7 +226,7 @@ class UAServer_UA_Email_Newsletter_143 {
                         <button type="button" id="ens-edit-template" class="button">Редагувати вибраний</button>
                         <button type="button" id="ens-delete-template" class="button">Видалити вибраний</button>
                     </p>
-                    <div id="ens-template-editor" style="display:none;margin-top:14px;padding:14px;background:#fff;border:1px solid #c3c4c7;border-radius:4px;">
+                    <div id="ens-template-editor" style="display:block;margin-top:14px;padding:14px;background:#fff;border:1px solid #c3c4c7;border-radius:4px;">
                         <h3 id="ens-template-editor-title" style="margin-top:0;">Новий шаблон</h3>
                         <p>
                             <label for="ens-template-name"><strong>Назва шаблону</strong></label><br>
@@ -444,23 +444,25 @@ class UAServer_UA_Email_Newsletter_143 {
             }
 
             function hideTemplateEditor(){
-                tplEditor.style.display = 'none';
+                tplEditor.style.display = 'block';
+                tplName.readOnly = true;
                 setTemplateEditorReadonly(true);
             }
 
             function refreshTplSelect(list, selectedName){
-                var html = '<option value="">— оберіть шаблон —</option>';
+                tplSelect.innerHTML = '';
+                var placeholder = document.createElement('option');
+                placeholder.value = '';
+                placeholder.textContent = '— оберіть шаблон —';
+                tplSelect.appendChild(placeholder);
                 list.forEach(function(t){
-                    var safeName = String(t.name || '');
+                    var name = String(t.name || '');
                     var option = document.createElement('option');
-                    option.value = safeName;
-                    option.textContent = safeName + (t.updated ? ' (' + t.updated + ')' : '');
-                    html += '<option value="' + safeName.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;') + '">' +
-                        (safeName + (t.updated ? ' (' + t.updated + ')' : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;') +
-                        '</option>';
+                    option.value = name;
+                    option.textContent = name + (t.updated ? ' (' + t.updated + ')' : '');
+                    tplSelect.appendChild(option);
                 });
-                tplSelect.innerHTML = html;
-                if (selectedName) tplSelect.value = selectedName;
+                tplSelect.value = selectedName || '';
             }
 
             function postTemplateAction(action, values, callback){
@@ -497,6 +499,7 @@ class UAServer_UA_Email_Newsletter_143 {
                         return;
                     }
                     var template = response.data;
+                    tplName.value = template.name || name;
                     subjectInp.value = template.subject || '';
                     setBody(template.body || '');
                     tplMsg.style.color = '#2271b1';
@@ -583,6 +586,7 @@ class UAServer_UA_Email_Newsletter_143 {
                 });
             });
 
+            tplName.readOnly = true;
             setTemplateEditorReadonly(true);
 
             /* ---------- ВІДПРАВКА (AJAX + прогрес) ---------- */
