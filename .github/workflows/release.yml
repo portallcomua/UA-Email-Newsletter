@@ -7,6 +7,7 @@ on:
       - "UA-Email-Newsletter.php"
       - "README.md"
       - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,7 +36,9 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
       - name: Check PHP syntax
-        run: php -l UA-Email-Newsletter.php
+        run: |
+          set -e
+          find . -path './.git' -prune -o -type f -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Build installable ZIP
         run: |
           set -e
