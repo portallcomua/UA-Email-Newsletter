@@ -424,8 +424,10 @@ class UAServer_UA_Email_Newsletter_143 {
             var tplSaveBtn = document.getElementById('ens-save-template');
             var tplDeleteBtn = document.getElementById('ens-delete-template');
             var tplEditBtn = document.getElementById('ens-edit-template');
+            var templateEditorLocked = true;
 
             function setTemplateEditorReadonly(readonly){
+                templateEditorLocked = !!readonly;
                 var ed = window.tinymce && tinymce.get('ens_body');
                 if (ed && ed.mode && ed.mode.set) {
                     try { ed.mode.set(readonly ? 'readonly' : 'design'); } catch(e) {}
@@ -588,6 +590,9 @@ class UAServer_UA_Email_Newsletter_143 {
 
             tplName.readOnly = true;
             setTemplateEditorReadonly(true);
+            window.addEventListener('load', function(){
+                setTemplateEditorReadonly(templateEditorLocked);
+            });
 
             /* ---------- ВІДПРАВКА (AJAX + прогрес) ---------- */
             var sendBtn     = document.getElementById('ens-send-btn');
