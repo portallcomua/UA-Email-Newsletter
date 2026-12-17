@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.5.2
+ * Version: 1.5.3
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.5.2';
+    const VERSION = '1.5.3';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -591,7 +591,7 @@ class UAServer_UA_Email_Newsletter_143 {
 // GitHub Releases updater. Mirrors the proven UA Project Manager updater flow.
 final class UAServer_UA_Email_Newsletter_Updater_143 {
     const REPO = 'portallcomua/UA-Email-Newsletter';
-    const CACHE_KEY = 'ua_email_newsletter_release_152';
+    const CACHE_KEY = 'ua_email_newsletter_release_153';
     const CACHE_TTL = 900;
 
     private static $cache = null;
@@ -644,7 +644,7 @@ final class UAServer_UA_Email_Newsletter_Updater_143 {
         if (!empty($plugins[$plugin_file]['Version'])) {
             return (string) $plugins[$plugin_file]['Version'];
         }
-        return '1.5.2';
+        return '1.5.3';
     }
 
     private static function release($force = false) {
@@ -664,17 +664,54 @@ final class UAServer_UA_Email_Newsletter_Updater_143 {
             'redirection' => 3,
             'headers' => array(
                 'Accept' => 'application/vnd.github+json',
-                'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.2',
+                'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.3',
                 'X-GitHub-Api-Version' => '2022-11-28',
             ),
         );
         $response = wp_remote_get($url, $args);
-        if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
-            return array();
+        $data = array();
+
+        if (!is_wp_error($response) && 200 === (int) wp_remote_retrieve_response_code($response)) {
+            $decoded = json_decode(wp_remote_retrieve_body($response), true);
+            if (is_array($decoded)) {
+                $data = $decoded;
+            }
         }
 
-        $data = json_decode(wp_remote_retrieve_body($response), true);
-        if (!is_array($data) || empty($data['tag_name']) || !empty($data['draft']) || !empty($data['prerelease'])) {
+        // GitHub API can be rate-limited on shared hosting. Fall back to the
+        // public latest-release page instead of silently hiding the WP update.
+        if (empty($data['tag_name'])) {
+            $page = wp_remote_get('https://github.com/' . self::REPO . '/releases/latest', array(
+                'timeout' => 20,
+                'redirection' => 5,
+                'headers' => array(
+                    'Accept' => 'text/html',
+                    'User-Agent' => 'UA-Email-Newsletter-WordPress-Updater/1.5.3',
+                ),
+            ));
+            if (!is_wp_error($page) && 200 === (int) wp_remote_retrieve_response_code($page)) {
+                $html = (string) wp_remote_retrieve_body($page);
+                $repo_q = preg_quote(self::REPO, '~');
+                if (preg_match('~/' . $repo_q . '/releases/tag/([^"?#/<>]+)~i', $html, $match)) {
+                    $tag = rawurldecode(html_entity_decode($match[1], ENT_QUOTES, 'UTF-8'));
+                    $version = ltrim($tag, 'vV');
+                    if (preg_match('/^\\d+(?:\\.\\d+){1,3}(?:[-+][a-zA-Z0-9.-]+)?$/', $version)) {
+                        $encoded_tag = rawurlencode($tag);
+                        $data = array(
+                            'tag_name' => $tag,
+                            'html_url' => 'https://github.com/' . self::REPO . '/releases/tag/' . $encoded_tag,
+                            'zipball_url' => 'https://github.com/' . self::REPO . '/archive/refs/tags/' . $encoded_tag . '.zip',
+                            'assets' => array(array(
+                                'name' => 'ua-email-newsletter.zip',
+                                'browser_download_url' => 'https://github.com/' . self::REPO . '/releases/download/' . $encoded_tag . '/ua-email-newsletter.zip',
+                            )),
+                        );
+                    }
+                }
+            }
+        }
+
+        if (empty($data['tag_name']) || !empty($data['draft']) || !empty($data['prerelease'])) {
             return array();
         }
 
