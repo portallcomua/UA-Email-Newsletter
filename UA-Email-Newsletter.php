@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.5.4
+ * Version: 1.5.5
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.5.4';
+    const VERSION = '1.5.5';
     const OPT_TPL = 'ens_templates';
 
     public function __construct() {
@@ -220,7 +220,41 @@ class UAServer_UA_Email_Newsletter_143 {
                         <span id="ens-tpl-msg" style="margin-left:10px;font-weight:600;"></span>
                     </p>
 
-                    <p style="margin:6px 0 0;color:#646970;">Вибір шаблону автоматично завантажує тему та текст листа.</p>
+                    <p style="margin:6px 0 10px;color:#646970;">Вибір шаблону автоматично завантажує тему та текст листа.</p>
+                    <p style="margin:0;">
+                        <button type="button" id="ens-new-template" class="button button-primary">Створити шаблон</button>
+                        <button type="button" id="ens-edit-template" class="button">Редагувати вибраний</button>
+                        <button type="button" id="ens-delete-template" class="button">Видалити вибраний</button>
+                    </p>
+                    <div id="ens-template-editor" style="display:none;margin-top:14px;padding:14px;background:#fff;border:1px solid #c3c4c7;border-radius:4px;">
+                        <h3 id="ens-template-editor-title" style="margin-top:0;">Новий шаблон</h3>
+                        <p>
+                            <label for="ens-template-name"><strong>Назва шаблону</strong></label><br>
+                            <input type="text" id="ens-template-name" class="regular-text" style="width:100%;max-width:520px;" maxlength="120">
+                        </p>
+                        <p>
+                            <label for="ens-subject"><strong>Тема листа</strong></label><br>
+                            <input type="text" id="ens-subject" class="regular-text" style="width:100%;max-width:720px;">
+                        </p>
+                        <p><strong>Текст листа</strong></p>
+                        <?php
+                        wp_editor(
+                            '',
+                            'ens_body',
+                            [
+                                'textarea_name' => 'body',
+                                'textarea_rows' => 15,
+                                'media_buttons' => false,
+                                'teeny'         => false,
+                            ]
+                        );
+                        ?>
+                        <p style="margin-bottom:0;">
+                            <button type="button" id="ens-save-template" class="button button-primary">Зберегти шаблон</button>
+                            <button type="button" id="ens-cancel-template" class="button">Скасувати</button>
+                            <span id="ens-template-save-msg" style="margin-left:8px;font-weight:600;"></span>
+                        </p>
+                    </div>
                 </div>
 
                 <!-- ============ ОТРИМУВАЧІ ============ -->
@@ -253,24 +287,6 @@ class UAServer_UA_Email_Newsletter_143 {
                 </div>
 
                 <hr>
-
-                <!-- ============ ЛИСТ ============ -->
-                <div style="display:none" aria-hidden="true">
-                <input type="text" id="ens-subject" readonly aria-readonly="true" />
-                <?php
-                wp_editor(
-                    '',
-                    'ens_body',
-                    [
-                        'textarea_name' => 'body',
-                        'textarea_rows' => 15,
-                        'media_buttons' => false,
-                        'teeny'         => false,
-                    ]
-                );
-                ?>
-
-</div>
 
                 <hr>
 
@@ -398,39 +414,176 @@ class UAServer_UA_Email_Newsletter_143 {
                 }
             });
 
-            /* ---------- ШАБЛОНИ ---------- */
+            /* ---------- ШАБЛОНИ: СТВОРЕННЯ / РЕДАГУВАННЯ / ВИДАЛЕННЯ ---------- */
             var tplSelect = document.getElementById('ens-tpl-select');
-            var tplMsg    = document.getElementById('ens-tpl-msg') || {style:{},textContent:''};
-            // The campaign content is sourced from a saved template, not edited in the campaign form.
-            if (window.tinymce) { var ed = tinymce.get('ens_body'); if (ed && ed.mode) ed.mode.set('readonly'); }
-            var bodyField = document.getElementById('ens_body'); if (bodyField) bodyField.readOnly = true;
+            var tplMsg = document.getElementById('ens-tpl-msg') || {style:{},textContent:''};
+            var tplEditor = document.getElementById('ens-template-editor');
+            var tplName = document.getElementById('ens-template-name');
+            var tplEditorTitle = document.getElementById('ens-template-editor-title');
+            var tplSaveMsg = document.getElementById('ens-template-save-msg');
+            var tplSaveBtn = document.getElementById('ens-save-template');
+            var tplDeleteBtn = document.getElementById('ens-delete-template');
+            var tplEditBtn = document.getElementById('ens-edit-template');
 
-            function refreshTplSelect(list){
-                var html = '<option value="">— оберіть шаблон —</option>';
-                list.forEach(function(t){
-                    html += '<option value="'+t.name.replace(/"/g,'&quot;')+'">'+
-                            t.name.replace(/</g,'&lt;')+' ('+t.updated+')</option>';
-                });
-                tplSelect.innerHTML = html;
+            function setTemplateEditorReadonly(readonly){
+                var ed = window.tinymce && tinymce.get('ens_body');
+                if (ed && ed.mode && ed.mode.set) {
+                    try { ed.mode.set(readonly ? 'readonly' : 'design'); } catch(e) {}
+                }
+                var body = document.getElementById('ens_body');
+                if (body) body.readOnly = !!readonly;
+                subjectInp.readOnly = !!readonly;
             }
 
-            function loadSelectedTemplate(){
-                var name = tplSelect.value;
-                if (!name) { subjectInp.value=''; setBody(''); return; }
+            function showTemplateEditor(isNew){
+                tplEditor.style.display = 'block';
+                tplEditorTitle.textContent = isNew ? 'Створення нового шаблону' : 'Редагування шаблону';
+                tplName.readOnly = !isNew;
+                setTemplateEditorReadonly(false);
+                tplSaveMsg.textContent = '';
+            }
+
+            function hideTemplateEditor(){
+                tplEditor.style.display = 'none';
+                setTemplateEditorReadonly(true);
+            }
+
+            function refreshTplSelect(list, selectedName){
+                var html = '<option value="">— оберіть шаблон —</option>';
+                list.forEach(function(t){
+                    var safeName = String(t.name || '');
+                    var option = document.createElement('option');
+                    option.value = safeName;
+                    option.textContent = safeName + (t.updated ? ' (' + t.updated + ')' : '');
+                    html += '<option value="' + safeName.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;') + '">' +
+                        (safeName + (t.updated ? ' (' + t.updated + ')' : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;') +
+                        '</option>';
+                });
+                tplSelect.innerHTML = html;
+                if (selectedName) tplSelect.value = selectedName;
+            }
+
+            function postTemplateAction(action, values, callback){
                 var xhr = new XMLHttpRequest();
                 xhr.open('POST', ajaxurl, true);
                 xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
                 xhr.onload = function(){
-                    var r; try { r = JSON.parse(xhr.responseText); } catch(e){ tplMsg.textContent='Не вдалося завантажити шаблон'; return; }
-                    if (!r.success) { tplMsg.textContent=(r.data&&r.data.message)||'Помилка'; return; }
-                    subjectInp.value = r.data.subject || '';
-                    setBody(r.data.body || '');
-                    tplMsg.style.color = '#2271b1';
-                    tplMsg.textContent = 'Шаблон: ' + (r.data.name || name);
+                    var response;
+                    try { response = JSON.parse(xhr.responseText); }
+                    catch(e){ callback({success:false,data:{message:'Некоректна відповідь сервера'}}); return; }
+                    callback(response);
                 };
-                xhr.send('action=ens_get_template&nonce='+encodeURIComponent(nonce)+'&name='+encodeURIComponent(name));
+                xhr.onerror = function(){ callback({success:false,data:{message:'Мережева помилка'}}); };
+                var data = 'action=' + encodeURIComponent(action) + '&nonce=' + encodeURIComponent(nonce);
+                Object.keys(values || {}).forEach(function(key){
+                    data += '&' + encodeURIComponent(key) + '=' + encodeURIComponent(values[key]);
+                });
+                xhr.send(data);
             }
-            tplSelect.addEventListener('change', loadSelectedTemplate);
+
+            function loadSelectedTemplate(callback){
+                var name = tplSelect.value;
+                if (!name) {
+                    subjectInp.value = '';
+                    setBody('');
+                    if (callback) callback(null);
+                    return;
+                }
+                postTemplateAction('ens_get_template', {name:name}, function(response){
+                    if (!response.success) {
+                        tplMsg.style.color = '#dc3232';
+                        tplMsg.textContent = (response.data && response.data.message) || 'Не вдалося завантажити шаблон';
+                        if (callback) callback(null);
+                        return;
+                    }
+                    var template = response.data;
+                    subjectInp.value = template.subject || '';
+                    setBody(template.body || '');
+                    tplMsg.style.color = '#2271b1';
+                    tplMsg.textContent = 'Вибрано шаблон: ' + (template.name || name);
+                    if (callback) callback(template);
+                });
+            }
+
+            tplSelect.addEventListener('change', function(){
+                hideTemplateEditor();
+                loadSelectedTemplate();
+            });
+
+            document.getElementById('ens-new-template').addEventListener('click', function(){
+                tplSelect.value = '';
+                tplName.value = '';
+                subjectInp.value = '';
+                setBody('');
+                tplName.readOnly = false;
+                showTemplateEditor(true);
+                tplName.focus();
+                tplMsg.textContent = 'Створіть шаблон і збережіть його.';
+            });
+
+            tplEditBtn.addEventListener('click', function(){
+                if (!tplSelect.value) { alert('Спочатку виберіть шаблон для редагування.'); return; }
+                loadSelectedTemplate(function(template){
+                    if (!template) return;
+                    tplName.value = template.name || '';
+                    subjectInp.value = template.subject || '';
+                    setBody(template.body || '');
+                    showTemplateEditor(false);
+                });
+            });
+
+            document.getElementById('ens-cancel-template').addEventListener('click', function(){
+                hideTemplateEditor();
+                loadSelectedTemplate();
+            });
+
+            tplSaveBtn.addEventListener('click', function(){
+                var name = tplName.value.trim();
+                var subject = subjectInp.value.trim();
+                var body = getBody();
+                if (!name) { alert('Вкажіть назву шаблону.'); tplName.focus(); return; }
+                if (!subject) { alert('Вкажіть тему листа.'); subjectInp.focus(); return; }
+                if (!body.trim()) { alert('Додайте текст листа.'); return; }
+
+                tplSaveBtn.disabled = true;
+                tplSaveMsg.style.color = '#555';
+                tplSaveMsg.textContent = 'Збереження…';
+                postTemplateAction('ens_save_template', {name:name,subject:subject,body:body}, function(response){
+                    tplSaveBtn.disabled = false;
+                    if (!response.success) {
+                        tplSaveMsg.style.color = '#dc3232';
+                        tplSaveMsg.textContent = (response.data && response.data.message) || 'Не вдалося зберегти шаблон';
+                        return;
+                    }
+                    refreshTplSelect(response.data.templates || [], name);
+                    hideTemplateEditor();
+                    tplMsg.style.color = '#2271b1';
+                    tplMsg.textContent = 'Шаблон «' + name + '» збережено.';
+                });
+            });
+
+            tplDeleteBtn.addEventListener('click', function(){
+                var name = tplSelect.value;
+                if (!name) { alert('Спочатку виберіть шаблон для видалення.'); return; }
+                if (!window.confirm('Видалити шаблон «' + name + '»?')) return;
+                tplDeleteBtn.disabled = true;
+                postTemplateAction('ens_delete_template', {name:name}, function(response){
+                    tplDeleteBtn.disabled = false;
+                    if (!response.success) {
+                        tplMsg.style.color = '#dc3232';
+                        tplMsg.textContent = (response.data && response.data.message) || 'Не вдалося видалити шаблон';
+                        return;
+                    }
+                    refreshTplSelect(response.data.templates || [], '');
+                    subjectInp.value = '';
+                    setBody('');
+                    hideTemplateEditor();
+                    tplMsg.style.color = '#2271b1';
+                    tplMsg.textContent = 'Шаблон видалено.';
+                });
+            });
+
+            setTemplateEditorReadonly(true);
 
             /* ---------- ВІДПРАВКА (AJAX + прогрес) ---------- */
             var sendBtn     = document.getElementById('ens-send-btn');
