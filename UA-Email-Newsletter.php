@@ -4,7 +4,7 @@
  * Plugin URI: https://uaserver.pp.ua/
  * Update URI: https://github.com/portallcomua/UA-Email-Newsletter
  * Description: Email campaigns, reusable templates, recipient cleanup/import and batch sending for WordPress.
- * Version: 1.5.5
+ * Version: 1.5.6
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: UAServer
@@ -19,11 +19,13 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class UAServer_UA_Email_Newsletter_143 {
 
     const NONCE   = 'ens_newsletter_nonce';
-    const VERSION = '1.5.5';
+    const VERSION = '1.5.6';
     const OPT_TPL = 'ens_templates';
+    const OPT_SETTINGS = 'ens_settings';
 
     public function __construct() {
         add_action( 'admin_menu', [ $this, 'menu' ], 65 );
+        add_action( 'admin_init', [ $this, 'register_settings' ] );
         add_action( 'plugins_loaded', function() { load_plugin_textdomain('ua-email-newsletter', false, dirname(plugin_basename(__FILE__)) . '/languages'); } );
         add_action( 'wp_ajax_ens_extract', [ $this, 'ajax_extract' ] );
         add_action( 'wp_ajax_ens_send_batch', [ $this, 'ajax_send_batch' ] );
@@ -35,6 +37,42 @@ class UAServer_UA_Email_Newsletter_143 {
     public function menu() {
         // Standalone plugin: never attaches itself to UA Project Manager.
         add_menu_page('UA Email Newsletter', 'UA Email Newsletter', 'manage_options', 'ens-newsletter', [ $this, 'render_page' ], 'dashicons-email-alt', 26);
+    }
+
+    /* ===================== НАЛАШТУВАННЯ ВІДПРАВНИКА ===================== */
+
+    public function register_settings() {
+        register_setting( 'ens_settings_group', self::OPT_SETTINGS, [ $this, 'sanitize_settings' ] );
+    }
+
+    public function sanitize_settings( $input ) {
+        $input = is_array( $input ) ? $input : [];
+        $email = isset( $input['from_email'] ) ? sanitize_email( $input['from_email'] ) : '';
+        $name  = isset( $input['from_name'] ) ? sanitize_text_field( $input['from_name'] ) : '';
+        return [
+            'custom_from_enabled' => ! empty( $input['custom_from_enabled'] ) ? 1 : 0,
+            'from_email'          => is_email( $email ) ? $email : '',
+            'from_name'           => $name,
+        ];
+    }
+
+    private function get_sender_headers() {
+        $headers = [ 'Content-Type: text/html; charset=UTF-8' ];
+        $settings = get_option( self::OPT_SETTINGS, [] );
+        if ( empty( $settings['custom_from_enabled'] ) ) {
+            return $headers;
+        }
+        $email = sanitize_email( $settings['from_email'] ?? '' );
+        if ( ! is_email( $email ) ) {
+            return $headers;
+        }
+        $name = trim( str_replace( [ '<', '>', "\\r", "\\n" ], '', (string) ( $settings['from_name'] ?? '' ) ) );
+        if ( $name !== '' ) {
+            $headers[] = 'From: ' . $name . ' <' . $email . '>';
+        } else {
+            $headers[] = 'From: ' . $email;
+        }
+        return $headers;
     }
 
     /* ===================== ДОПОМІЖНЕ ===================== */
@@ -96,7 +134,7 @@ class UAServer_UA_Email_Newsletter_143 {
         $slice = array_slice( $emails, $offset, $chunk );
 
         $items = [];
-        $headers = [ 'Content-Type: text/html; charset=UTF-8' ];
+        $headers = $this->get_sender_headers();
 
         foreach ( $slice as $email ) {
             $ok = wp_mail( $email, $subject, $body, $headers );
@@ -291,6 +329,18 @@ class UAServer_UA_Email_Newsletter_143 {
                 <hr>
 
                 <!-- ============ ВІДПРАВКА ============ -->
+                <div style="padding:12px;background:#f6f7f7;border:1px solid #c3c4c7;border-radius:4px;margin:16px 0;">
+                    <h2 style="margin-top:0;">Відправник листів</h2>
+                    <?php $sender_settings = get_option( self::OPT_SETTINGS, [] ); ?>
+                    <form method="post" action="options.php">
+                        <?php settings_fields( 'ens_settings_group' ); ?>
+                        <p><label><input type="checkbox" name="<?php echo esc_attr( self::OPT_SETTINGS ); ?>[custom_from_enabled]" value="1" <?php checked( ! empty( $sender_settings['custom_from_enabled'] ) ); ?>> Використовувати власного відправника</label></p>
+                        <p class="description">За замовчуванням відправник визначається WordPress або SMTP. Увімкніть лише якщо SMTP-провайдер дозволяє цю адресу.</p>
+                        <p><label for="ens-from-email"><strong>Email відправника</strong></label><br><input id="ens-from-email" type="email" class="regular-text" name="<?php echo esc_attr( self::OPT_SETTINGS ); ?>[from_email]" value="<?php echo esc_attr( $sender_settings['from_email'] ?? '' ); ?>" placeholder="name@example.com"></p>
+                        <p><label for="ens-from-name"><strong>Ім’я відправника</strong></label><br><input id="ens-from-name" type="text" class="regular-text" name="<?php echo esc_attr( self::OPT_SETTINGS ); ?>[from_name]" value="<?php echo esc_attr( $sender_settings['from_name'] ?? '' ); ?>" placeholder="Назва сайту"></p>
+                        <?php submit_button( 'Зберегти відправника', 'secondary', 'submit', false ); ?>
+                    </form>
+                </div>
                 <h2>Розсилка</h2>
                 <p>
                     <button type="button" id="ens-send-btn" class="button button-primary button-large">Розіслати</button>
